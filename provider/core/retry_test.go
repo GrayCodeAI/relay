@@ -160,6 +160,15 @@ func TestRetryAfterAvoidsDurationOverflow(t *testing.T) {
 	}
 }
 
+func TestRetryAfterNegativeIsClampedToZero(t *testing.T) {
+	t.Parallel()
+	cfg := NewRetryConfig(1, 0, 60*time.Second)
+	resp := &http.Response{Header: http.Header{"Retry-After": {"-5"}}}
+	if got := cfg.backoffDelay(0, resp); got != 0 {
+		t.Errorf("negative Retry-After gave %v, want 0", got)
+	}
+}
+
 func TestRetryParseRetryDelayFromMessage(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

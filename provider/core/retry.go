@@ -59,11 +59,21 @@ func (rc RetryConfig) backoffDelay(attempt int, resp *http.Response) time.Durati
 	// Respect Retry-After header if present
 	if resp != nil {
 		if ra := resp.Header.Get("Retry-After"); ra != "" {
-			if secs, err := strconv.ParseUint(ra, 10, 64); err == nil || errors.Is(err, strconv.ErrRange) {
-				if secs > uint64(rc.MaxDelay/time.Second) {
+			// Parse as a signed 64-bit value so the conversion to
+			// time.Duration below is exact: the bound check guarantees the
+			// value fits before the cast, and out-of-range input (ErrRange)
+			// is treated as "wait as long as allowed".
+			if secs, err := strconv.ParseInt(ra, 10, 64); err == nil {
+				if secs < 0 {
+					secs = 0
+				}
+				maxSecs := int64(rc.MaxDelay / time.Second)
+				if secs > maxSecs {
 					return rc.MaxDelay
 				}
 				return time.Duration(secs) * time.Second
+			} else if errors.Is(err, strconv.ErrRange) {
+				return rc.MaxDelay
 			}
 			if t, err := http.ParseTime(ra); err == nil {
 				d := time.Until(t)
