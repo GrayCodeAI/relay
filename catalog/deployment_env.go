@@ -1,8 +1,9 @@
 package catalog
 
 import (
-	"github.com/GrayCodeAI/relay/catalog/registry"
 	"strings"
+
+	"github.com/GrayCodeAI/relay/catalog/registry"
 )
 
 // extraDeploymentEnvFallbacks are env fallbacks for deployments that have no
