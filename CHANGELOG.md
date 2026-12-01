@@ -18,6 +18,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 ### Security
 
 - OpenTelemetry 1.47 and the Go 1.27.4 toolchain clear GO-2026-6974 and GO-2026-6859; `govulncheck ./...` reports zero reachable vulnerabilities.
+- gRPC 1.85, `x/net` 0.63 and `x/crypto` 0.59 replace versions flagged by OSV. Workflow tokens are scoped to the jobs that need write access, and Dependabot keeps module and action pins current.
 
 ### Added
 - Versioned instance-local deployment routing and signed peer-manifest
