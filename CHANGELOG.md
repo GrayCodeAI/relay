@@ -7,6 +7,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [1.0.0] — 2026-12-01
+
 ### Version metadata
 
 - `VERSION` is the single source for runtime defaults, SDK manifests and OpenAPI metadata; `make version-sync` regenerates outputs and CI rejects drift.
