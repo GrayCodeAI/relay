@@ -15,6 +15,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 - The module, public API names, SDKs, configuration prefixes and telemetry now use Relay; Go 1.27.2 is required.
 
+### Security
+
+- OpenTelemetry 1.47 and the Go 1.27.4 toolchain clear GO-2026-6974 and GO-2026-6859; `govulncheck ./...` reports zero reachable vulnerabilities.
+
 ### Added
 - Versioned instance-local deployment routing and signed peer-manifest
   replication. Replicas validate whole snapshots, resolve credentials locally,
