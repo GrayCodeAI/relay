@@ -1,6 +1,6 @@
 {
   "name": "relay-sdk",
-  "version": "0.0.2",
+  "version": "1.0.0",
   "description": "Relay conversation DAG HTTP API client",
   "main": "relay.ts",
   "types": "relay.ts",
