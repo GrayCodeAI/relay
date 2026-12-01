@@ -165,6 +165,28 @@ func enrichFromOpenRouter(entries []Entry, prefix string) {
 		if p, err := strconv.ParseFloat(or.Pricing.Completion, 64); err == nil && p > 0 && entries[i].OutputPricePer1M == 0 {
 			entries[i].OutputPricePer1M = p * 1_000_000
 		}
+		// Apply OpenRouter feature effects to the enriched entry.
+		features := map[string]bool{}
+		for _, sp := range or.SupportedParameters {
+			features[sp] = true
+		}
+		if features["tools"] || features["functions"] {
+			entries[i].Features = appendUnique(entries[i].Features, "tools")
+		}
+		if features["reasoning_effort"] {
+			entries[i].Features = appendUnique(entries[i].Features, "thinking:enabled")
+			entries[i].ThinkingEnabled = true
+		}
+		if features["response_format"] {
+			entries[i].Features = appendUnique(entries[i].Features, "structured_output")
+			entries[i].StructuredOutput = true
+		}
+		if features["temperature"] {
+			entries[i].Features = appendUnique(entries[i].Features, "temperature")
+		}
+		if features["presence_penalty"] || features["frequency_penalty"] {
+			entries[i].Features = appendUnique(entries[i].Features, "penalties")
+		}
 	}
 }
 

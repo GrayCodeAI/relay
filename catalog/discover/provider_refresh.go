@@ -15,6 +15,12 @@ import (
 // RefreshProvider fetches live models for one provider, merges into the catalog cache,
 // and returns the compiled catalog. Used after the user saves an API key in /config.
 func RefreshProvider(ctx context.Context, providerID string, creds catalog.Credentials) (*catalog.RefreshResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return RefreshProviderWithOptions(ctx, providerID, ProviderRefreshOptions{Credentials: creds})
 }
 
@@ -27,12 +33,24 @@ type ProviderRefreshOptions struct {
 // RefreshProviderWithOptions fetches one provider using explicit host-owned
 // credentials and cache state when supplied.
 func RefreshProviderWithOptions(ctx context.Context, providerID string, opts ProviderRefreshOptions) (*catalog.RefreshResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	runMu.Lock()
 	defer runMu.Unlock()
 	return refreshProvider(ctx, providerID, opts)
 }
 
 func refreshProvider(ctx context.Context, providerID string, opts ProviderRefreshOptions) (*catalog.RefreshResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	spec, ok := registry.SpecByProviderID(providerID)
 	if !ok {
 		return nil, fmt.Errorf("catalog discover: unknown provider %q", providerID)
@@ -70,6 +88,9 @@ func refreshProvider(ctx context.Context, providerID string, opts ProviderRefres
 		return nil, fmt.Errorf("catalog discover: no credentials for provider %q", providerID)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	entries, err := live.Fetch(spec.LiveFetcherKey, env)
 	if err != nil {
 		return nil, fmt.Errorf("catalog discover: live fetch %q: %w", providerID, err)
@@ -156,6 +177,9 @@ func refreshProvider(ctx context.Context, providerID string, opts ProviderRefres
 	base.Provenance.Source = source
 	base.Provenance.ObservedAt = now
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := catalog.WriteCatalogCache(cachePath, base); err != nil {
 		return nil, fmt.Errorf("catalog discover: write cache: %w", err)
 	}

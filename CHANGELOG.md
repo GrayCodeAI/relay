@@ -84,6 +84,25 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 - A `provider/core` stream cancelled while its consumer was behind (the
   forwarder blocked delivering an event) now still ends with the terminal
   `cancelled` event instead of closing silently.
+- Catalog refresh and single-provider refresh accept nil contexts, honor
+  cancellation between providers, and no longer write a stale cache after the
+  caller has gone away.
+- Credential probe errors redact the submitted secret before it reaches logs
+  or error messages.
+- Catalog cache writes are serialized and atomic: a temporary file in the
+  destination directory is renamed into place, and concurrent refreshes can no
+  longer interleave or leave a partial cache behind.
+- `ParseCatalog` rejects trailing data after the JSON document, so a corrupted
+  or concatenated cache fails loudly instead of validating the first value.
+- Zero-priced OpenRouter models are reported as `pricing_unknown` unless their
+  ID is explicitly marked `:free`, instead of being advertised as free.
+- Live OpenRouter enrichment carries capability data through: tool use,
+  reasoning, structured output, temperature and penalty support are reflected
+  in entry features, and deployment fallbacks prefer field-specific cloud
+  credentials over the registry's coarse defaults, including Z.AI regions.
+- The Vertex provider uses the Anthropic Messages protocol and the
+  `anthropic-vertex` deployment, matching the deployment already present in
+  the catalog.
 
 ### Changed
 - `core.CoordinateStreamResult` returns a stream unchanged when it is already

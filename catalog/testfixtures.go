@@ -49,7 +49,9 @@ var seedGeminiModels = []ModelCatalogEntry{
 	{ID: "gemini-2.0-flash-lite", InputPricePer1M: 0.075, OutputPricePer1M: 0.3, ContextWindow: 1000000, MaxOutput: 8192, DisplayName: "Gemini 2.0 Flash Lite", ServerTools: []string{"web_search"}},
 }
 
-var seedOpenRouterModels []ModelCatalogEntry
+var seedOpenRouterModels = []ModelCatalogEntry{
+	{ID: "auto", InputPricePer1M: 0, OutputPricePer1M: 0, ContextWindow: 200000, MaxOutput: 32000, DisplayName: "OpenRouter Auto"},
+}
 
 var seedCanopyWaveModels []ModelCatalogEntry
 

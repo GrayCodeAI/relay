@@ -47,13 +47,13 @@ func (e *Engine) SaveCredential(ctx context.Context, providerID, secret string) 
 	status := CredentialStatus{ProviderID: providerID, EnvVar: envKey, Configured: true}
 	if spec, ok := registry.DefaultRegistry.Get(providerID); ok && !spec.RequiresKey {
 		if err := config.ProbeLocalCredential(ctx, envKey, prepared); err != nil {
-			return status, &Error{Code: ErrorProviderUnavailable, Operation: "probe_credential", Provider: providerID, Message: fmt.Sprintf("%v (value saved in keychain)", err), Cause: err}
+			return status, &Error{Code: ErrorProviderUnavailable, Operation: "probe_credential", Provider: providerID, Message: redactSecretInMessage(fmt.Sprintf("%v (value saved in keychain)", err), prepared), Cause: err}
 		}
 		status.Verified = true
 		return status, nil
 	}
 	if err := config.ProbeCredentialWithProviderConfig(ctx, envKey, prepared, providerCfg); err != nil {
-		return status, &Error{Code: ErrorAuthentication, Operation: "probe_credential", Provider: providerID, Message: fmt.Sprintf("%v (key saved in keychain)", err), Cause: err}
+		return status, &Error{Code: ErrorAuthentication, Operation: "probe_credential", Provider: providerID, Message: redactSecretInMessage(fmt.Sprintf("%v (key saved in keychain)", err), prepared), Cause: err}
 	}
 	status.Verified = true
 	return status, nil
@@ -162,10 +162,18 @@ func (e *Engine) saveCustomGatewayCredential(ctx context.Context, gateway Custom
 		if errors.As(err, &typed) && typed.Code != "" {
 			code = typed.Code
 		}
-		return status, &Error{Code: code, Operation: "probe_credential", Provider: gateway.ID, Message: fmt.Sprintf("%v (key saved in keychain)", err), Cause: err}
+		return status, &Error{Code: code, Operation: "probe_credential", Provider: gateway.ID, Message: redactSecretInMessage(fmt.Sprintf("%v (key saved in keychain)", err), secret), Cause: err}
 	}
 	status.Verified = true
 	return status, nil
+}
+
+func redactSecretInMessage(message, secret string) string {
+	secret = strings.TrimSpace(secret)
+	if secret == "" {
+		return message
+	}
+	return strings.ReplaceAll(message, secret, "[redacted]")
 }
 
 func maskedCredentialIf(configured bool, secret string) string {

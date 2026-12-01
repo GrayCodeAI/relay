@@ -288,6 +288,12 @@ func GatewayNeedsRegion(providerID string) bool {
 		}
 		_, err := zai.NormalizeRegion(cfg.ZAICodingRegion)
 		return err != nil
+	case gatewayZAIPayg:
+		if cfg == nil {
+			return true
+		}
+		_, err := zai.NormalizeRegion(cfg.ZAIRegion)
+		return err != nil
 	default:
 		return false
 	}
@@ -308,6 +314,12 @@ func GatewayRegionLabel(providerID string) string {
 		return string(region)
 	case gatewayZAICoding:
 		region, err := zai.NormalizeRegion(cfg.ZAICodingRegion)
+		if err != nil {
+			return ""
+		}
+		return string(region)
+	case gatewayZAIPayg:
+		region, err := zai.NormalizeRegion(cfg.ZAIRegion)
 		if err != nil {
 			return ""
 		}

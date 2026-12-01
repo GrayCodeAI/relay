@@ -184,14 +184,14 @@ func providerSpecs() []ProviderSpec {
 			DNSHost: "",
 		},
 		{
-			ProviderID: "vertex", DisplayName: "Vertex AI", DeploymentID: "gemini-vertex", SortOrder: 20, ChatPreference: 6,
+			ProviderID: "vertex", DisplayName: "Vertex AI", DeploymentID: "anthropic-vertex", SortOrder: 20, ChatPreference: 6,
 			TransportKind: "vertex",
 			RequiresKey:   true, CredentialEnv: "VERTEX_ACCESS_TOKEN",
 			CredentialEnvFallbacks: []string{"GOOGLE_OAUTH_ACCESS_TOKEN"},
 			BaseURLEnv:             []string{"VERTEX_PROJECT_ID", "VERTEX_REGION"},
 			ProbeKind:              ProbeNone,
 			LiveFetcherKey:         "vertex", LiveCatalogKey: "vertex",
-			ProtocolID: "gemini-generate-content", AdapterID: "gemini-vertex", RuntimeProfileKey: "vertex",
+			ProtocolID: "anthropic-messages", AdapterID: "anthropic-vertex", RuntimeProfileKey: "vertex",
 			DNSHost: "",
 		},
 

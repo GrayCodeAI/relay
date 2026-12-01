@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/GrayCodeAI/relay/catalog/live"
@@ -279,7 +280,12 @@ func PricingFromEntry(e live.Entry) Pricing {
 		RatesPer1M: map[string]float64{"input_tokens": in, "output_tokens": out},
 	}
 	if in == 0 && out == 0 {
-		pricing.Status = PricingFree
+		if strings.Contains(strings.ToLower(e.ID), ":free") {
+			pricing.Status = PricingFree
+		} else {
+			pricing.Status = PricingUnknown
+			pricing.RatesPer1M = nil
+		}
 	}
 	return pricing
 }
@@ -442,20 +448,21 @@ func SplitOfferingID(id string) (deploymentID, nativeModelID string, ok bool) {
 // --- Catalog helpers ---
 
 func ParseCatalog(data []byte) (*Catalog, error) {
-	var envelope struct {
-		SchemaVersion string `json:"schema_version"`
-	}
-	if err := json.Unmarshal(data, &envelope); err != nil {
-		return nil, fmt.Errorf("catalog: decode envelope: %w", err)
-	}
-	if envelope.SchemaVersion == "" {
-		return nil, fmt.Errorf("catalog: legacy format is no longer supported")
-	}
 	var c Catalog
 	dec := json.NewDecoder(strings.NewReader(string(data)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&c); err != nil {
 		return nil, fmt.Errorf("catalog: decode: %w", err)
+	}
+	var extra interface{}
+	if err := dec.Decode(&extra); err != io.EOF {
+		if err == nil {
+			err = fmt.Errorf("unexpected trailing data")
+		}
+		return nil, fmt.Errorf("catalog: decode: %w", err)
+	}
+	if c.SchemaVersion == "" {
+		return nil, fmt.Errorf("catalog: legacy format is no longer supported")
 	}
 	return &c, ValidateCatalog(&c)
 }
@@ -726,10 +733,15 @@ func FetchRemoteCatalog(ctx context.Context, opts LoadCatalogOptions) (*Catalog,
 	return ParseCatalog(body)
 }
 
+var writeCatalogCacheMu sync.Mutex
+
 func WriteCatalogCache(cachePath string, c *Catalog) error {
 	if cachePath == "" {
 		return nil
 	}
+	writeCatalogCacheMu.Lock()
+	defer writeCatalogCacheMu.Unlock()
+
 	SanitizePricing(c)
 	if err := ValidateCatalog(c); err != nil {
 		return err
@@ -741,8 +753,23 @@ func WriteCatalogCache(cachePath string, c *Catalog) error {
 	if err := os.MkdirAll(filepath.Dir(cachePath), 0o750); err != nil {
 		return err
 	}
-	tmpPath := cachePath + ".tmp"
-	if err := os.WriteFile(tmpPath, append(data, 0x0a), 0o600); err != nil {
+	tmp, err := os.CreateTemp(filepath.Dir(cachePath), filepath.Base(cachePath)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := func() { _ = os.Remove(tmpPath) }
+	if _, err := tmp.Write(append(data, 0x0a)); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := os.Chmod(tmpPath, 0o600); err != nil {
+		cleanup()
 		return err
 	}
 	return os.Rename(tmpPath, cachePath)
