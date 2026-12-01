@@ -147,7 +147,7 @@ func TestProviderSpecs_TableDriven(t *testing.T) {
 		{"azure", "azure", true, registry.ProbeNone, true, "openai-azure"},
 		{"gemini", "gemini", true, registry.ProbeGemini, true, "gemini-direct"},
 		{"bedrock", "bedrock", true, registry.ProbeNone, true, "anthropic-bedrock"},
-		{"vertex", "vertex", true, registry.ProbeNone, true, "gemini-vertex"},
+		{"vertex", "vertex", true, registry.ProbeNone, true, "anthropic-vertex"},
 		{"openrouter", "openrouter", true, registry.ProbeOpenAIModels, true, "openrouter"},
 		{"concentrate", "concentrate", true, registry.ProbeOpenAIModels, true, "concentrate-payg"},
 		{"grok", "grok", true, registry.ProbeOpenAIModels, true, "grok-direct"},

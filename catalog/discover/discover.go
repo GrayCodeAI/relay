@@ -45,12 +45,24 @@ type Options struct {
 // merges live provider model lists when API keys are supplied, writes the cache,
 // and returns the compiled catalog.
 func Run(ctx context.Context, opts Options) (*catalog.RefreshResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	runMu.Lock()
 	defer runMu.Unlock()
 	return run(ctx, opts)
 }
 
 func run(ctx context.Context, opts Options) (*catalog.RefreshResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if opts.CachePath == "" {
 		opts.CachePath = catalog.DefaultCachePath()
 	}
@@ -105,7 +117,7 @@ func run(ctx context.Context, opts Options) (*catalog.RefreshResult, error) {
 		env = relaycfg.DiscoveryCredentials(ctx).Env()
 	}
 	if len(env) > 0 {
-		v1Catalog, enrichment := catalog.FetchLiveProviderCatalog(env)
+		v1Catalog, enrichment := catalog.FetchLiveProviderCatalogWithContext(ctx, env)
 		liveProviders = enrichment
 		if liveEnrichmentSucceeded(enrichment) {
 			base = MergeCatalogWithPolicy(base, &v1Catalog, MergePolicy{
@@ -125,6 +137,9 @@ func run(ctx context.Context, opts Options) (*catalog.RefreshResult, error) {
 	}
 
 	catalog.PruneUnreferencedDeployments(base)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := catalog.WriteCatalogCache(opts.CachePath, base); err != nil {
 		return nil, fmt.Errorf("catalog discover: write cache: %w", err)
 	}

@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -12,6 +13,13 @@ import (
 // that have API keys available in env. Returns a catalog with enriched model listings
 // and a list of per-provider fetch statuses.
 func FetchLiveProviderCatalog(env map[string]string) (Catalog, []LiveProviderEnrichment) {
+	return FetchLiveProviderCatalogWithContext(context.Background(), env)
+}
+
+func FetchLiveProviderCatalogWithContext(ctx context.Context, env map[string]string) (Catalog, []LiveProviderEnrichment) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	cat := SeedCatalog()
 	EnsureDeploymentEnvFallbacks(&cat)
 	EnsureCredentialRegistryInCatalog(&cat)
@@ -32,6 +40,9 @@ func FetchLiveProviderCatalog(env map[string]string) (Catalog, []LiveProviderEnr
 			}
 			enrichment = append(enrichment, LiveProviderEnrichment{Provider: catalogKey, Error: reason, DurationMs: time.Since(start).Milliseconds()})
 			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return cat, enrichment
 		}
 		models, err := live.Fetch(fetcherKey, scopedEnv)
 		elapsed := time.Since(start)

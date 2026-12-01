@@ -562,9 +562,17 @@ func IsProviderConfigured(config *ProviderConfig, provider string) bool {
 		return AsNonEmptyString(config.OllamaBaseURL) != ""
 	}
 	if depID := cloudDeploymentForProvider(provider); depID != "" {
-		if dep, ok := config.Deployments[depID]; ok {
-			return deploymentHasLiveCredentials(depID, dep)
+		if dep, ok := config.Deployments[depID]; ok && deploymentHasLiveCredentials(depID, dep) {
+			return true
 		}
+		// Older configs stored Vertex credentials under gemini-vertex even
+		// though the provider now defaults to anthropic-vertex.
+		if provider == ProviderVertex {
+			if dep, ok := config.Deployments["gemini-vertex"]; ok {
+				return deploymentHasLiveCredentials("gemini-vertex", dep)
+			}
+		}
+		return false
 	}
 	return GetProviderAPIKey(config, provider) != ""
 }
@@ -576,10 +584,27 @@ func cloudDeploymentForProvider(provider string) string {
 	case ProviderBedrock:
 		return "anthropic-bedrock"
 	case ProviderVertex:
-		return "gemini-vertex"
+		return "anthropic-vertex"
 	default:
 		return ""
 	}
+}
+
+// vertexDeployment returns the Vertex deployment config, preferring the
+// current anthropic-vertex entry and falling back to legacy gemini-vertex.
+func vertexDeployment(cfg *ProviderConfig) DeploymentConfig {
+	if cfg == nil {
+		return DeploymentConfig{}
+	}
+	if dep, ok := cfg.Deployments["anthropic-vertex"]; ok {
+		if dep.ProjectID != "" || dep.Region != "" || dep.Token != "" || dep.APIKey != "" {
+			return dep
+		}
+	}
+	if dep, ok := cfg.Deployments["gemini-vertex"]; ok {
+		return dep
+	}
+	return DeploymentConfig{}
 }
 
 // DefaultProviderFromConfig determines the default provider from config.
@@ -714,7 +739,7 @@ func ApplyProviderEnv(provider string, config *ProviderConfig, activeModel strin
 		}
 		collectOpenAICompatibleProvider(env, "GEMINI", apiKey, m, base, overwrite)
 	case ProviderVertex:
-		dep := config.Deployments["gemini-vertex"]
+		dep := vertexDeployment(config)
 		token := firstNonEmpty(dep.Token, dep.APIKey)
 		m := activeModel
 		if m == "" {
@@ -812,20 +837,38 @@ func ApplyProviderEnv(provider string, config *ProviderConfig, activeModel strin
 		collectOpenAICompatibleProvider(env, "DEEPSEEK", apiKey, m, base, overwrite)
 	case ProviderZAIPayg:
 		apiKey := AsNonEmptyString(config.ZAIAPIKey)
-		base := firstNonEmpty(config.ZAIBaseURL, DefaultZAIOpenAIBaseURL)
+		base := AsNonEmptyString(config.ZAIBaseURL)
+		if base == "" {
+			if resolved, err := ResolveZAIOpenAIBase(ProviderZAIPayg, config); err == nil {
+				base = resolved
+			}
+		}
+		if base == "" {
+			base = DefaultZAIOpenAIBaseURL
+		}
 		m := activeModel
 		if m == "" {
 			m = catalog.GetProviderDefaultModel("zai_payg", cat)
 		}
 		collectOpenAICompatibleProvider(env, "ZAI", apiKey, m, base, overwrite)
+		collectEnvValue(env, "ZAI_REGION", AsNonEmptyString(config.ZAIRegion), overwrite)
 	case ProviderZAICoding:
 		apiKey := AsNonEmptyString(config.ZAICodingAPIKey)
-		base := firstNonEmpty(config.ZAICodingBaseURL, DefaultZAICodingOpenAIBaseURL)
+		base := AsNonEmptyString(config.ZAICodingBaseURL)
+		if base == "" {
+			if resolved, err := ResolveZAIOpenAIBase(ProviderZAICoding, config); err == nil {
+				base = resolved
+			}
+		}
+		if base == "" {
+			base = DefaultZAICodingOpenAIBaseURL
+		}
 		m := activeModel
 		if m == "" {
 			m = catalog.GetProviderDefaultModel("zai_coding", cat)
 		}
 		collectOpenAICompatibleProvider(env, "ZAI_CODING", apiKey, m, base, overwrite)
+		collectEnvValue(env, "ZAI_CODING_REGION", AsNonEmptyString(config.ZAICodingRegion), overwrite)
 	case ProviderOpenRouter:
 		apiKey := AsNonEmptyString(config.OpenRouterAPIKey)
 		base := firstNonEmpty(config.OpenRouterBaseURL, DefaultOpenRouterOpenAIBaseURL)

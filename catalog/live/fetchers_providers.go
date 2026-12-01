@@ -273,11 +273,42 @@ func FetchOpenRouter(env map[string]string) ([]Entry, error) {
 			inPrice = asFloat(m.Pricing.Prompt) * 1_000_000
 			outPrice = asFloat(m.Pricing.Completion) * 1_000_000
 		}
-		entries = append(entries, Entry{
+		var features []string
+		featSet := map[string]bool{}
+		for _, sp := range m.SupportedParameters {
+			featSet[sp] = true
+		}
+		if featSet["tools"] || featSet["functions"] {
+			features = append(features, "tools")
+		}
+		if featSet["reasoning_effort"] {
+			features = append(features, "thinking:enabled")
+		}
+		if featSet["response_format"] {
+			features = append(features, "structured_output")
+		}
+		if featSet["temperature"] {
+			features = appendUnique(features, "temperature")
+		}
+		if featSet["presence_penalty"] || featSet["frequency_penalty"] {
+			features = appendUnique(features, "penalties")
+		}
+		if ctx > 0 {
+			features = appendUnique(features, fmt.Sprintf("context:%d", ctx))
+		}
+		entry := Entry{
 			ID: id, InputPricePer1M: inPrice, OutputPricePer1M: outPrice,
 			ContextWindow: ctx, MaxOutput: maxOut, DisplayName: id,
-			RawJSON: append(json.RawMessage(nil), raw...),
-		})
+			RawJSON:  append(json.RawMessage(nil), raw...),
+			Features: features,
+		}
+		if featSet["reasoning_effort"] {
+			entry.ThinkingEnabled = true
+		}
+		if featSet["response_format"] {
+			entry.StructuredOutput = true
+		}
+		entries = append(entries, entry)
 	}
 	return entries, nil
 }
@@ -462,6 +493,17 @@ func FetchAnthropic(env map[string]string) ([]Entry, error) {
 	return entries, nil
 }
 
+func redactGeminiKey(err error, key string) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	if key != "" {
+		msg = strings.ReplaceAll(msg, key, "[redacted]")
+	}
+	return fmt.Errorf("%s", msg)
+}
+
 func FetchGemini(env map[string]string) ([]Entry, error) {
 	apiKey := strings.TrimSpace(env["GEMINI_API_KEY"])
 	if apiKey == "" {
@@ -478,7 +520,7 @@ func FetchGemini(env map[string]string) ([]Entry, error) {
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, redactGeminiKey(err, apiKey)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {

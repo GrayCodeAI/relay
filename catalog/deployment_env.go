@@ -1,6 +1,8 @@
 package catalog
 
 import (
+	"strings"
+
 	"github.com/GrayCodeAI/relay/catalog/registry"
 )
 
@@ -34,17 +36,49 @@ var extraDeploymentEnvFallbacks = map[string][]EnvFallback{
 // DefaultDeploymentEnvFallbacks seeds env_fallbacks per deployment until the published catalog includes them.
 var DefaultDeploymentEnvFallbacks = func() map[string][]EnvFallback {
 	result := make(map[string][]EnvFallback, len(registry.DeploymentEnvFallbacks())+len(extraDeploymentEnvFallbacks))
+	// Cloud/platform deployments ship richer, field-specific fallbacks (access
+	// keys, regions, tokens, ...) in extraDeploymentEnvFallbacks. Apply them
+	// first so the registry's coarse, single-field fallbacks cannot shadow
+	// them.
+	for id, fbs := range extraDeploymentEnvFallbacks {
+		copied := make([]EnvFallback, len(fbs))
+		copy(copied, fbs)
+		result[id] = copied
+	}
 	for id, fbs := range registry.DeploymentEnvFallbacks() {
+		if _, ok := result[id]; ok {
+			// Keep the cloud-specific fallbacks; do not overwrite with the
+			// registry's coarse-grained view.
+			continue
+		}
 		var converted []EnvFallback
 		for _, fb := range fbs {
 			converted = append(converted, EnvFallback{Field: fb.Field, Env: fb.Env})
 		}
 		result[id] = converted
 	}
-	for id, fbs := range extraDeploymentEnvFallbacks {
-		if _, ok := result[id]; !ok {
-			result[id] = fbs
+	// Propagate Z.AI regions through engine/deployment state instead of
+	// relying on process env alone.
+	for _, id := range []string{"zai_payg-direct", "zai_coding-direct"} {
+		fbs, ok := result[id]
+		if !ok {
+			continue
 		}
+		hasRegion := false
+		for _, fb := range fbs {
+			if fb.Field == "region" {
+				hasRegion = true
+				break
+			}
+		}
+		if hasRegion {
+			continue
+		}
+		env := "ZAI_REGION"
+		if strings.Contains(id, "coding") {
+			env = "ZAI_CODING_REGION"
+		}
+		result[id] = append(fbs, EnvFallback{Field: "region", Env: []string{env}})
 	}
 	return result
 }()

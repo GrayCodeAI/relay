@@ -135,9 +135,10 @@ type listModelJSON struct {
 }
 
 type openRouterModel struct {
-	ID            string `json:"id"`
-	ContextLength *int   `json:"context_length"`
-	TopProvider   *struct {
+	ID                  string   `json:"id"`
+	ContextLength       *int     `json:"context_length"`
+	SupportedParameters []string `json:"supported_parameters"`
+	TopProvider         *struct {
 		ContextLength       *int `json:"context_length"`
 		MaxCompletionTokens *int `json:"max_completion_tokens"`
 	} `json:"top_provider"`
