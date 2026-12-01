@@ -1,6 +1,8 @@
 # Binaries
 /relay
 bin/
+# Node tooling installed by CI (npm ci).
+node_modules/
 *.exe
 *.test
 
