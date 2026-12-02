@@ -1,5 +1,5 @@
 # Canonical graycode-eco Makefile for Go LIBRARY repos.
-# relay is a versioned Go library consumed by Decoder (no standalone binary).
+# relay is a versioned Go library consumed by Reflect (no standalone binary).
 
 # ---------------------------------------------------------------------------
 # Project metadata
@@ -8,7 +8,7 @@ NAME      := relay
 
 # ---------------------------------------------------------------------------
 # Versioning — sourced only from VERSION.
-# See https://github.com/GrayCodeAI/decoder/blob/main/docs/versioning.md.
+# See https://github.com/GrayCodeAI/reflect/blob/main/docs/versioning.md.
 # ---------------------------------------------------------------------------
 VERSION := $(shell tr -d '[:space:]' < VERSION)
 COMMIT  := $(shell git rev-parse --short HEAD 2>/dev/null || echo "none")
@@ -49,7 +49,7 @@ all: lint test build ## Default — lint, test, build.
 # ---------------------------------------------------------------------------
 # Build / install / release.
 # ---------------------------------------------------------------------------
-build: version-sync ## Build all library packages (relay is a library consumed by decoder; no standalone binary).
+build: version-sync ## Build all library packages (relay is a library consumed by Reflect; no standalone binary).
 	go build ./...
 
 # ---------------------------------------------------------------------------

@@ -128,10 +128,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
   the ambient `OPENAI_API_BASE` auto-registration path, and no-op API-key
   prefix inference. Custom gateways and endpoints now require explicit,
   instance-local configuration.
-- **Renamed host product references to decoder.** Host config paths (`~/.decoder/`),
+- **Frozen legacy identifiers.** For compatibility, host config paths (`~/.decoder/`),
   the `decoder_build`/`decoder_build_concise` tool namespaces, the `decoder_response`
-  schema name, and the `EXPORT_DECODER_FIXTURE` env var now use the decoder identity.
-  References to retired ecosystem repos were removed.
+  schema name, and the `EXPORT_DECODER_FIXTURE` env var retain the decoder identity;
+  the product is now Relay. References to retired ecosystem repos were removed.
 - **Credential env-file migration falls back to the pre-rename host config
   directory** so installs created before the rename still migrate.
 

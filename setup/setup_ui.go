@@ -22,7 +22,7 @@ type ProviderUI struct {
 	Models      []ModelUI `json:"models"`
 }
 
-// SetupUI is JSON-safe metadata returned to decoder (no secrets).
+// SetupUI is JSON-safe metadata returned to the host (no secrets).
 type SetupUI struct {
 	Providers []ProviderUI `json:"providers"`
 }

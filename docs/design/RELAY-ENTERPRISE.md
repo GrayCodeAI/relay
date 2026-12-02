@@ -23,21 +23,20 @@ no telemetry exfiltration by default).
 
 ### Which Top-20 repos ship these features
 
-From `TOP20_COMPARISON.md` (the relay section, lines 89–124):
+Capability comparison against the top LLM gateway and observability projects:
 
-| Capability | Top-20 repos that ship it | Comparison-doc reference |
-|---|---|---|
-| Multi-tenant team/project management with SSO/RBAC | LiteLLM, Portkey | `TOP20_COMPARISON.md:96` (P0) |
-| Virtual-key budgets + admin dashboard UI | LiteLLM (per-key spend, hard limits, admin dashboard), Portkey | `TOP20_COMPARISON.md:96` |
-| Helicone-style analytics dashboard (HQL, sessions, 21+ metrics) | Helicone, Portkey, LangSmith | `TOP20_COMPARISON.md:111` (P1) |
-| Versioned prompt library + side-by-side model comparison | Portkey, LangSmith | `TOP20_COMPARISON.md:110` (P1) |
-| Canary / blue-green model testing | Portkey (canary routing), LiteLLM | `TOP20_COMPARISON.md:107` (P1) |
-| A2A (Agent-to-Agent) protocol | LiteLLM proxy (LangGraph, Vertex Agent Engine, Azure AI Foundry, Bedrock AgentCore) | `TOP20_COMPARISON.md:108` (P1) |
-| Fine-tuning workflow integration | OpenAI, Vertex AI, Together AI | `TOP20_COMPARISON.md:123` (P2) |
-| Priority queue with SLA tiers | LiteLLM, enterprise LLM gateways | `TOP20_COMPARISON.md:124` (P2) |
+| Capability | Projects that ship it |
+|---|---|
+| Multi-tenant team/project management with SSO/RBAC | LiteLLM, Portkey |
+| Virtual-key budgets + admin dashboard UI | LiteLLM (per-key spend, hard limits, admin dashboard), Portkey |
+| Helicone-style analytics dashboard (HQL, sessions, 21+ metrics) | Helicone, Portkey, LangSmith |
+| Versioned prompt library + side-by-side model comparison | Portkey, LangSmith |
+| Canary / blue-green model testing | Portkey (canary routing), LiteLLM |
+| A2A (Agent-to-Agent) protocol | LiteLLM proxy (LangGraph, Vertex Agent Engine, Azure AI Foundry, Bedrock AgentCore) |
+| Fine-tuning workflow integration | OpenAI, Vertex AI, Together AI |
+| Priority queue with SLA tiers | LiteLLM, enterprise LLM gateways |
 
-Relay's gap summary in the comparison doc: **2 P0 / 13 P1 / 5 P2** (`TOP20_COMPARISON.md:271`).
-The enterprise gateway is the single largest cluster of those gaps and the one with no
+The enterprise gateway is the largest cluster of those gaps and the one with no
 incremental code-session path — it requires a persistent org data model and a UI, which is why
 it is treated here as a multi-month effort.
 

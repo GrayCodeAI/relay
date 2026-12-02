@@ -45,13 +45,12 @@ We follow [coordinated vulnerability disclosure](https://en.wikipedia.org/wiki/C
 
 - **Dependency monitoring:** vulnerable dependencies are detected by
   `govulncheck`, which runs on every CI build (see "Vulnerability scanning").
-- **Static analysis:** `golangci-lint` / `ruff` / `mypy` enforced in CI.
-- **Vulnerability scanning:** `govulncheck` (Go) / `pip-audit` (Python) run
-  on every CI build.
-- **Lockfiles:** `go.sum` / `pnpm-lock.yaml` / `pyproject.toml` are pinned
-  and committed.
-- **Reproducible builds:** release artefacts ship with SHA-256 checksums via
-  goreleaser.
+- **Static analysis:** `golangci-lint` is enforced in CI.
+- **Vulnerability scanning:** `govulncheck` runs on every CI build.
+- **Lockfiles:** `go.sum` is pinned and committed.
+- **Release integrity:** releases are cut from signed `v*` tags by
+  `.github/workflows/release.yml` after `scripts/sync-version.py --check`
+  verifies the tag matches `VERSION`.
 - **No secrets in source:** API keys are configuration, not constants. Pre-
   commit hooks block accidental secret commits.
 

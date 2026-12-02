@@ -262,7 +262,7 @@ resp, err := c.Chat(ctx, messages, llm.ChatOptions{
 
 ```go
 // Auto-continues when max_tokens is hit
-resp, err := provider.ChatWithContinuation(ctx, provider, messages,
+resp, err := resilience.ChatWithContinuation(ctx, p, messages,
     llm.ChatOptions{Model: model},
     core.DefaultContinuationConfig(),
 )
@@ -271,7 +271,7 @@ resp, err := provider.ChatWithContinuation(ctx, provider, messages,
 ### Mock Provider for Testing
 
 ```go
-mock := provider.NewMockProvider(provider.MockModeFixed)
+mock := testkit.NewMockProvider(testkit.MockModeFixed)
 mock.Response = "Here is the code you asked for..."
 
 resp, _ := mock.Chat(ctx, messages, opts)
@@ -281,11 +281,10 @@ resp, _ := mock.Chat(ctx, messages, opts)
 ### Model Catalog
 
 ```go
-cat := catalog.DefaultModelCatalog()
+cat := catalog.SeedModelCatalog()
 
 // Get the best model for a tier
 model := catalog.GetPreferredProviderModel("anthropic", catalog.TierSonnet, &cat)
-// → "claude-sonnet-4-6"
 
 // Check deprecation warnings
 warn := catalog.GetModelDeprecationWarning("claude-3-7-sonnet", "anthropic")
@@ -396,7 +395,7 @@ Quick start:
 3. Run `make ci` locally
 4. Open a pull request
 
-Use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages — release-please uses them for versioning.
+Use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages — they drive the release notes and the hand-written CHANGELOG.
 
 ## License
 
