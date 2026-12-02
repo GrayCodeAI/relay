@@ -643,7 +643,7 @@ func LoadCatalog(ctx context.Context, opts LoadCatalogOptions) (*CompiledCatalog
 		return compiled, nil
 	}
 	if opts.RequireCache {
-		return nil, fmt.Errorf("%w (%s missing or invalid; run: decoder models refresh)", ErrCatalogCacheRequired, opts.CachePath)
+		return nil, fmt.Errorf("%w (%s missing or invalid; run: reflect models refresh)", ErrCatalogCacheRequired, opts.CachePath)
 	}
 	bootstrap := BootstrapCatalog()
 	compiled, err := CompileCatalog(&bootstrap)
@@ -652,7 +652,7 @@ func LoadCatalog(ctx context.Context, opts LoadCatalogOptions) (*CompiledCatalog
 	}
 	compiled.Diagnostics = append(compiled.Diagnostics, CatalogDiagnostic{
 		Code:    "bootstrap_only",
-		Message: "no model catalog cache; run decoder models refresh or relay catalog discover",
+		Message: "no model catalog cache; run reflect models refresh or relay catalog discover",
 	})
 	return compiled, nil
 }

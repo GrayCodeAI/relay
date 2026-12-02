@@ -1,4 +1,4 @@
-// Package setup wires catalog-backed deployment routing for decoder and relay CLIs.
+// Package setup wires catalog-backed deployment routing for the Reflect and Relay CLIs.
 package setup
 
 import (

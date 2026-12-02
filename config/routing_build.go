@@ -109,7 +109,7 @@ func longcatProviderStages(deployments map[string]DeploymentConfig) []RoutingSta
 		return nil
 	}
 	// Single OpenAI-compatible endpoint only (longcat-direct).
-	// Official LongCat also documents /anthropic; decoder does not require it when OpenAI works.
+	// Official LongCat also documents /anthropic; Reflect does not require it when OpenAI works.
 	return singleDeploymentStages("longcat-direct", 1)
 }
 

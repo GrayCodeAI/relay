@@ -96,7 +96,7 @@ func (r *RefreshResult) Summary() string {
 	)
 }
 
-// DiscoverReport returns a multi-line report for `decoder models refresh` / `relay catalog discover`.
+// DiscoverReport returns a multi-line report for `reflect models refresh` / `relay catalog discover`.
 func (r *RefreshResult) DiscoverReport() string {
 	if r == nil || r.Compiled == nil {
 		return "Catalog discovery: no data"

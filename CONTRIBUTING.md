@@ -2,7 +2,7 @@
 
 Thanks for your interest! This guide covers the conventions used across the
 graycode-eco. The eco-wide standards (versioning, release tooling, repo layout)
-are defined in <https://github.com/GrayCodeAI/decoder/blob/main/docs/versioning.md>.
+are defined in <https://github.com/GrayCodeAI/reflect/blob/main/docs/versioning.md>.
 
 ## Quick start
 
@@ -38,8 +38,8 @@ for the full list. The most common targets:
 ## Commit message convention
 
 We use [Conventional Commits](https://www.conventionalcommits.org/). This
-isn't cosmetic — release-please reads commit messages to bump the `VERSION`
-file and generate the CHANGELOG, so getting them right matters.
+isn't cosmetic — commit messages drive the release notes and the hand-written
+CHANGELOG, so getting them right matters.
 
 ```
 <type>(<optional scope>): <short summary>
@@ -101,10 +101,8 @@ Before requesting review:
 
 - [ ] `make ci` passes locally.
 - [ ] New behaviour has tests; bug fixes have a regression test.
-- [ ] `CHANGELOG.md` entries are **not** edited manually — release-please
-      generates them from your commit messages.
-- [ ] The `VERSION` file is **not** edited manually — release-please bumps
-      it on release.
+- [ ] `CHANGELOG.md` and `VERSION` are **not** edited in a feature PR —
+      the release PR updates both, then the matching `vX.Y.Z` tag is pushed.
 - [ ] Public API changes have updated doc comments.
 - [ ] No secrets, API keys, or PII in code, comments, tests, or fixtures.
 
