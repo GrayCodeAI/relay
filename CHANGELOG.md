@@ -7,6 +7,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [1.0.1] — 2026-12-02
+
+### Fixed
+
+- `LICENSE` now names GrayCode AI as the copyright holder. The 1.0.0 source
+  archive still credited the legacy host product name "Decoder Contributors";
+  the MIT grant itself is unchanged. No API, module-path or behavior changes.
+
 ## [1.0.0] — 2026-12-01
 
 ### Version metadata
