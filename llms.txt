@@ -176,5 +176,5 @@ routing strategies. Internal infrastructure (`retry.go`, `ratelimit.go`,
 - pkg.go.dev: https://pkg.go.dev/github.com/GrayCodeAI/relay
 - CONTRIBUTING.md — development setup, commit conventions, PR process
 - SECURITY.md — report privately (GitHub Security Advisory or
-  security@decoder.ai), never a public issue
+  security@graycodeai.com), never a public issue
 - Example host: https://github.com/GrayCodeAI/reflect

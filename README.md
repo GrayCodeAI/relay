@@ -79,11 +79,8 @@ symbols are frozen as part of the contract; see
 ## Quick Start
 
 ```bash
-go get github.com/GrayCodeAI/relay@main
+go get github.com/GrayCodeAI/relay@v1.0.1
 ```
-
-Until a post-rename release is tagged, use `@main`; the existing `v0.0.1` tag
-declares a different Go module path.
 
 Requires Go 1.27.2+ and a configured provider credential. Direct dependencies:
 UUID, tiktoken tokenizer, OS keyring, OpenTelemetry, pure-Go SQLite, and gRPC

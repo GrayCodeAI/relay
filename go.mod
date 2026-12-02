@@ -2,8 +2,7 @@ module github.com/GrayCodeAI/relay
 
 go 1.27.2
 
-// The existing v0.0.1 tag declares a different module path.
-// Consumers of github.com/GrayCodeAI/relay must use a post-rename revision.
+// v0.0.1 is a historical pre-1.0 tag; use v0.0.2 or a later release.
 retract v0.0.1
 
 require (

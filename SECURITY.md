@@ -2,12 +2,11 @@
 
 ## Supported versions
 
-We support the latest minor version on each `0.x` line, and the latest two
-minor versions once `1.x` ships. Older versions receive critical-severity
-fixes only on a best-effort basis.
+We support the latest minor version on the current `1.x` line. Older
+versions receive critical-severity fixes only on a best-effort basis.
 
 The current canonical version is the contents of the [`VERSION`](./VERSION)
-file at the repo root. See [`VERSIONING.md`](https://github.com/GrayCodeAI/decoder/blob/main/docs/versioning.md)
+file at the repo root. See [the versioning standard](https://github.com/GrayCodeAI/reflect/blob/main/docs/versioning.md)
 for the eco-wide versioning scheme.
 
 ## Reporting a vulnerability
@@ -15,7 +14,7 @@ for the eco-wide versioning scheme.
 **Do not open a public GitHub issue for security vulnerabilities.** Instead:
 
 1. Open a private [GitHub Security Advisory](https://github.com/GrayCodeAI/relay/security/advisories/new), **or**
-2. Email `security@decoder.ai` with the details below.
+2. Email `security@graycodeai.com` with the details below.
 
 Include in your report:
 
