@@ -13,9 +13,9 @@
 
 ## <img src="https://cdn.jsdelivr.net/gh/lucide-icons/lucide@latest/icons/target.svg" width="16" height="16" alt="target" /> Overview
 
-relay is the LLM provider runtime for the decoder ecosystem. It sits between the application and LLM APIs, handling **authentication**, **model resolution**, **streaming**, **retries**, **rate limiting**, and **caching**.
+relay is the LLM provider runtime for the Reflect ecosystem. It sits between the application and LLM APIs, handling **authentication**, **model resolution**, **streaming**, **retries**, **rate limiting**, and **caching**.
 
-> <img src="https://cdn.jsdelivr.net/gh/lucide-icons/lucide@latest/icons/lightbulb.svg" width="16" height="16" alt="lightbulb" /> No decoder ecosystem component talks to an LLM API directly — all communication goes through relay.
+> <img src="https://cdn.jsdelivr.net/gh/lucide-icons/lucide@latest/icons/lightbulb.svg" width="16" height="16" alt="lightbulb" /> No Reflect ecosystem component talks to an LLM API directly — all communication goes through relay.
 
 ---
 
@@ -23,7 +23,7 @@ relay is the LLM provider runtime for the decoder ecosystem. It sits between the
 
 ```
 relay/
-├── engine/                  Stable host-facing facade (decoder imports only this + llm/graph/tools)
+├── engine/                  Stable host-facing facade (Reflect imports only this + llm/graph/tools)
 ├── llm/                     Host-facing DTOs + Provider port (engine re-exports)
 ├── graph/                   Portable execution-graph vocabulary
 ├── tools/                   Tool-call/result contracts
@@ -51,7 +51,7 @@ The current distributed-routing foundation and its limits are described in
 ## <img src="https://cdn.jsdelivr.net/gh/lucide-icons/lucide@latest/icons/globe.svg" width="16" height="16" alt="globe" /> API
 
 relay is a Go library: it ships no binary, no `cmd/`, and no `relay serve`
-command. Hosts such as decoder call the [`engine`](../engine/) facade in-process.
+command. Hosts such as Reflect call the [`engine`](../engine/) facade in-process.
 
 `internal/api` contains an HTTP server (`api.NewServer(api.Config{...})`, then
 `ListenAndServe(addr)`) whose contract is [`api/openapi.yaml`](../api/openapi.yaml).

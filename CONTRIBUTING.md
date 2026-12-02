@@ -25,14 +25,14 @@ for the full list. The most common targets:
 
 | Target              | What it does                                     |
 | ------------------- | ------------------------------------------------ |
-| `make build`        | Build the binary / verify the library compiles  |
+| `make build`        | Compile all library packages                     |
 | `make test`         | Run unit tests                                   |
 | `make test-race`    | Run unit tests with the race detector            |
 | `make cover`        | Generate a coverage report                       |
-| `make lint`         | Run the linter (`golangci-lint` / `ruff`)        |
+| `make lint`         | Run `golangci-lint`                              |
 | `make fmt`          | Format source files                              |
-| `make vet`          | Run `go vet` / `mypy`                            |
-| `make security`     | Run `govulncheck` / `pip-audit`                  |
+| `make vet`          | Run `go vet`                                     |
+| `make security`     | Run `govulncheck`                                |
 | `make ci`           | Run everything CI runs (the gate before pushing) |
 
 ## Commit message convention
@@ -118,10 +118,9 @@ Before requesting review:
 
 ## Reporting bugs
 
-Open an issue using the bug-report template. Include the `relay`
-version (`relay --version` for binaries, `relay.Version` for
-libraries — see this repo's `VERSION` file), reproduction steps, expected
-behaviour, and actual behaviour.
+Open an issue using the bug-report template. Include the Relay version
+(`relay.Version`, or this repo's `VERSION` file), reproduction steps,
+expected behaviour, and actual behaviour.
 
 ## Reporting security issues
 

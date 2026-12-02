@@ -4,7 +4,7 @@
 
 See also: [DYNAMIC-MODEL-DISCOVERY.md](./DYNAMIC-MODEL-DISCOVERY.md)
 
-## Supported providers (15 — from `catalog/registry`)
+## Supported providers (29 — from `catalog/registry`)
 
 | Provider | ID | Credential | Picker models |
 |----------|-----|------------|---------------|
@@ -14,10 +14,24 @@ See also: [DYNAMIC-MODEL-DISCOVERY.md](./DYNAMIC-MODEL-DISCOVERY.md)
 | DeepSeek | `deepseek` | `DEEPSEEK_API_KEY` | live `/models` only |
 | OpenRouter | `openrouter` | `OPENROUTER_API_KEY` | live `/models` only |
 | xAI (Grok) | `grok` | `XAI_API_KEY` | live `/v1/models` only |
-| Z.AI | `z-ai` | `ZAI_API_KEY` | live `/models` only |
+| Z.AI — Coding Plan | `zai_coding` | `ZAI_CODING_API_KEY` | live `/models` only |
+| Z.AI — Pay-as-you-go | `zai_payg` | `ZAI_API_KEY` | live `/models` only |
 | CanopyWave | `canopywave` | `CANOPYWAVE_API_KEY` | live `/models` only |
 | OpenCode Go | `opencodego` | `OPENCODEGO_API_KEY` | live `/models` only |
 | Kimi (Moonshot) | `kimi` | `MOONSHOT_API_KEY` | live `/models` only |
+| Azure OpenAI | `azure` | `AZURE_OPENAI_API_KEY` | live deployments |
+| Amazon Bedrock | `bedrock` | `AWS_SECRET_ACCESS_KEY` (+ `AWS_ACCESS_KEY_ID`, region) | live model list |
+| Vertex AI | `vertex` | `VERTEX_ACCESS_TOKEN` (+ project/region) | live model list |
+| Concentrate AI | `concentrate` | `CONCENTRATE_API_KEY` | live model list |
+| OpenGateway | `opengateway` | `OPENGATEWAY_API_KEY` | live model list |
+| StepFun | `stepfun` | `STEP_API_KEY` | live model list |
+| Agnes AI | `agnes` | `AGNES_API_KEY` | live model list |
+| LongCat | `longcat` | `LONGCAT_API_KEY` | live model list |
+| Fireworks AI | `fireworks` | `FIREWORKS_API_KEY` | live model list |
+| Reflection AI | `reflection` | `REFLECTION_API_KEY` | live model list |
+| Poolside | `poolside` | `POOLSIDE_API_KEY` | live model list |
+| Groq | `groq` | `GROQ_API_KEY` | live model list |
+| ClinePass | `clinepass` | `CLINE_API_KEY` | live model list |
 | Xiaomi (MiMo) Pay-as-you-go | `xiaomi_mimo_payg` | `XIAOMI_MIMO_PAYG_API_KEY` | `https://api.xiaomimimo.com/v1` (`sk-` keys) |
 | Xiaomi (MiMo) Token Plan | `xiaomi_mimo_token_plan` | `XIAOMI_MIMO_TOKEN_PLAN_API_KEY` | region: `cn` / `sgp` / `ams` (`tp-` keys) |
 | MiniMax (minimax) Token Plan | `minimax_token_plan` | `MINIMAX_TOKEN_PLAN_API_KEY` | `https://api.minimax.io/v1` |
@@ -50,7 +64,7 @@ Relay stores Anthropic **base** as `…/anthropic` (no `/v1`); `AnthropicClient`
 
 **Legacy:** `xiaomi_mimo` / `XIAOMI_MIMO_API_KEY` / keychain account `xiaomi_mimo_api_key` migrate to pay-as-you-go (`XIAOMI_MIMO_PAYG_API_KEY` / `xiaomi_mimo_payg_api_key`) on load and startup.
 
-**Code:** `relay/catalog/xiaomi/` (URLs), `relay/provider/mimo.go` (dual-protocol client), `reflect/cmd/chat_config_region.go` (region UI).
+**Code:** `relay/catalog/xiaomi/` (URLs), `relay/provider/adapters/mimo.go` (dual-protocol client), `reflect/cmd/chat_config_region.go` (region UI).
 
 **Not implemented (out of scope):** ASR/TTS ([Speech Recognition](https://platform.xiaomimimo.com/docs/en-US/api/audio/Speech-Recognition), speech synthesis guides), web-search billing plugins, user toggle for Anthropic-primary routing.
 
@@ -71,11 +85,11 @@ Setup is **gateway-first**: pick the gateway on the Gateways tab, paste any non-
 
 ## Host API (reflect integrates through `relay/engine`)
 
-- `ResolveCredentialForHost` / `SaveCredentialForHost`
-- `ApplyRelayCredentials`
-- `ListModelsForProvider` — registry-driven live vs cache
-- `LocalCredentialInference("ollama")`
-- `FormatSetupError(provider, err)`
+- `(*engine.Engine).ResolveCredential` / `SaveCredential`
+- `(*engine.Engine).ApplyCredentials`
+- `(*engine.Engine).ListModels` / `ListLiveModels` — registry-driven live vs cache
+- `config.LocalCredentialInference("ollama")`
+- `engine.FormatSetupError(provider, err)`
 
 ## Adding a new provider
 
