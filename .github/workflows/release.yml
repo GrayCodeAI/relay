@@ -31,7 +31,7 @@ jobs:
         run: test "$GITHUB_REF_NAME" = "v$(tr -d '[:space:]' < VERSION)"
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@da05d552573ad5aba039eaac05058a918a7bf631 # v2.2.2
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           generate_release_notes: true
           draft: false
