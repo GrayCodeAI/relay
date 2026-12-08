@@ -1,0 +1,17 @@
+# Helpers that exported relay API still calls. deadcode reports them because
+# nothing inside this module calls that API, but importers such as reflect may.
+# Format: path/file.go Name (Type.Method for methods).
+codeagent/retry.go imax
+engine/catalog.go listPublicModels
+provider/core/stream_merger.go StreamMerger.findIndex
+provider/core/stream_merger.go StreamMerger.isStreamField
+provider/core/stream_merger.go StreamMerger.mergeArray
+provider/core/stream_merger.go StreamMerger.mergeObject
+provider/observability/cost_estimator.go compressMessages
+provider/observability/token_utils.go compressForSummary
+provider/observability/usage_limit.go UsageLimitProvider.recordUsage
+provider/observability/usage_tracker.go formatNumber
+runtime/native_compaction.go anthropicNativeCompactionResponse.summary
+runtime/native_compaction.go truncateNativeCompactionError
+runtime/runtime.go ctxWithBackground
+storage/analytics.go SQLiteAnalyticsStore.latencyPercentiles
