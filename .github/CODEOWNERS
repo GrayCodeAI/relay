@@ -1,15 +1,28 @@
 # CODEOWNERS for relay (universal LLM provider runtime)
 * @GrayCodeAI/maintainers
 
-# Engine core
+# Engine & runtime core
+/engine/         @GrayCodeAI/core-team
 /codeagent/      @GrayCodeAI/core-team
 /router/         @GrayCodeAI/core-team
+/runtime/        @GrayCodeAI/core-team
 /conversation/   @GrayCodeAI/core-team
 /internal/       @GrayCodeAI/core-team
 
-# Client / API surface
-/client/         @GrayCodeAI/core-team
+# Provider integration & credentials (security-sensitive — handles API keys)
+/provider/       @GrayCodeAI/llm-team @GrayCodeAI/security-team
+/credentials/    @GrayCodeAI/llm-team @GrayCodeAI/security-team
+/config/         @GrayCodeAI/llm-team @GrayCodeAI/security-team
+
+# Public API surface
 /api/            @GrayCodeAI/core-team
+/llm/            @GrayCodeAI/llm-team
+/types/          @GrayCodeAI/llm-team
+/catalog/        @GrayCodeAI/llm-team
+/graph/          @GrayCodeAI/core-team
+/tools/          @GrayCodeAI/core-team
+/version.go      @GrayCodeAI/llm-team
+/VERSION         @GrayCodeAI/maintainers
 
 # CI / release / build tooling
 /.github/        @GrayCodeAI/devops-team
