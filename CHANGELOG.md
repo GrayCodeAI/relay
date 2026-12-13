@@ -7,6 +7,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [1.0.2] — 2026-12-13
+
+### Security
+
+- Upgraded `golang.org/x/net` to `v0.65.0` (with transitive `golang.org/x/sys` `v0.51.0` and `golang.org/x/text` `v0.45.0`) and bumped CI/CodeQL toolchains to Go `1.27.5`, clearing `GO-2026-7052`, `GO-2026-7051`, `GO-2026-7049`, and `GO-2026-7038` (`govulncheck ./...` reports zero reachable vulnerabilities).
+
+### Changed
+
+- Enforced `deadcode` in CI against unreachable code outside the public API and removed stale research notes and duplicate root `CODEOWNERS` (updating `.github/CODEOWNERS` to current paths).
+- Aligned documentation, provider guides, snippets, and tooling references with the `1.0.x` release line.
+
 ## [1.0.1] — 2026-12-02
 
 ### Fixed
