@@ -1,0 +1,15 @@
+# DeepSeek Harness Parity in Relay
+
+Relay implements the LLM gateway, transport, resilience, credential, identity, and host-telemetry layers aligned with DeepSeek Harness (`deepseek-ai/deepseek-harness`) while keeping the host-facing `engine` v2 contract backwards-compatible.
+
+## Implemented Capabilities
+
+| Area | Relay package & files | DeepSeek Harness counterpart |
+| --- | --- | --- |
+| Failure taxonomy & classifiers | [`types/errors_dsh.go`](../../types/errors_dsh.go), [`provider/core/failure_codes.go`](../../provider/core/failure_codes.go) | `@deepseek-ai/dsh-llm/error`, `@deepseek-ai/dsh-llm/adapter-failure` (`IsContextWindowExceededError`, `IsQuotaExceededError`, `RenderErrorChain`, `FailureSnapshot`) |
+| Retry policy & call config | [`provider/core/retry_policy.go`](../../provider/core/retry_policy.go), [`provider/resilience/call_config.go`](../../provider/resilience/call_config.go) | `@deepseek-ai/dsh-llm/retry-policy`, `dsh-llm-retry`, `@deepseek-ai/dsh-llm/call-config` (`normal`/`always` retry policies, per-provider state tracker, wire-fidelity `CallConfig` equality) |
+| Attribution & prefix cache | [`provider/core/attribution.go`](../../provider/core/attribution.go), [`provider/cache/prefix_binding.go`](../../provider/cache/prefix_binding.go), [`provider/adapters/request_extensions.go`](../../provider/adapters/request_extensions.go) | `@deepseek-ai/dsh-llm/attribution` (RFC 9110 `AppIdentity`), `dsh-llm-pi-ai/prefix-binding` (SHA-256 thinking prefix binding), `@deepseek-ai/dsh-deepseek-llm-api-extensions` |
+| DeepSeek replay, vision & Files API | [`provider/core/image_budget.go`](../../provider/core/image_budget.go), [`provider/adapters/deepseek_replay.go`](../../provider/adapters/deepseek_replay.go), [`provider/adapters/deepseek_vision.go`](../../provider/adapters/deepseek_vision.go), [`provider/adapters/deepseek_files.go`](../../provider/adapters/deepseek_files.go) | `dsh-llm-deepseek/replay`, `image-tokens` (`v41` 544×544 / 1024-token fixpoint grid), `request-images` budget offload counts, `files-api` & atomic `upload-index` |
+| Token meter | [`provider/observability/token_meter.go`](../../provider/observability/token_meter.go) | `@deepseek-ai/dsh-token-meter` (fixed density heuristic, route attachment projections, `ContextPressureTracker` deltas) |
+| Credentials, auth flows & identity | [`credentials/validate.go`](../../credentials/validate.go), [`credentials/auth_flow.go`](../../credentials/auth_flow.go), [`internal/identity/anonymous_id.go`](../../internal/identity/anonymous_id.go) | `@deepseek-ai/dsh-credentials`, `@deepseek-ai/dsh-authorization` (single active attempt per key), `@deepseek-ai/dsh-anonymous-user-id` |
+| Host env, shell probe & OTLP batching | [`internal/observability/host_env.go`](../../internal/observability/host_env.go), [`internal/observability/log_batch.go`](../../internal/observability/log_batch.go) | `@deepseek-ai/dsh-host-environment`, `@deepseek-ai/dsh-telemetry/otel` (`SessionLogBatch`, scalar event validation, cooldown shell probes) |
