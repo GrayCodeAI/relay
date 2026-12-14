@@ -7,6 +7,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ## [Unreleased]
 
+### Added
+
+- Ported DeepSeek Harness LLM, credential, identity, and host-telemetry modules cleanly behind Relay's `engine` v2 contract:
+  - Canonical provider failure taxonomy (`types.IsContextWindowExceededError`, `types.IsQuotaExceededError`, `types.RenderErrorChain`, `core.FailureCode`, `core.ClassifyFailureCode`, `core.NormalizeFailure`), wired into `provider/core/provider_errors.go`.
+  - Bounded `normal` / unbounded `always` retry policy resolution, per-provider `RetryStateTracker`, fractional `Retry-After` parsing (`provider/core/retry.go`), and wire-fidelity `CallConfig` pipeline (`provider/resilience/call_config.go`).
+  - RFC 9110 `AppIdentity` User-Agent attribution (`RELAY_USER_AGENT_SUFFIX` / `DSH_USER_AGENT_SUFFIX`) wired across `core.UserAgent()`, `core.ExtractRequestID` across `openai` and `anthropic` adapters, SHA-256 `BindThinkingToPrefix` cache validator (`provider/cache/prefix_binding.go`), and collision-checked `PrepareRequestExtensions`.
+  - DeepSeek Messages versioned replay validation, `v41` vision-token fixpoint calculator, `RequiredImageOffload`, `DeepSeekFilesClient`, and atomic `DeepSeekUploadIndex`.
+  - Token-meter projections (`provider/observability/token_meter.go`), HTTP-header ASCII API key validation (`credentials.NormalizeAPIKey` wired into `config/credential/resolve.go`), single-attempt-per-key `AuthorizationRegistry`, home-scoped `.anonymous-user-id`, host environment/shell probes, and contiguous `SessionLogBatch` validation.
+
 ## [1.0.2] — 2026-12-13
 
 ### Security
