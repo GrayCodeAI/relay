@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/GrayCodeAI/relay/types"
 )
 
 // ProviderErrorDetail holds the structured fields relay can extract from a
@@ -95,11 +97,13 @@ func classifyProviderError(statusCode int, d ProviderErrorDetail) string {
 		return "account not verified — complete provider account verification"
 	case has("model_not_found", "model_not_exist", "does not exist", "unknown model", "no such model"):
 		return "model not found — check the model id against the provider catalog"
-	case has("insufficient_quota", "insufficient_credits", "billing", "exceeded your current quota"):
+	case has("insufficient_quota", "insufficient_credits", "billing", "exceeded your current quota") ||
+		types.IsQuotaExceededError(strings.Join([]string{d.Code, d.Type, d.Message}, " ")):
 		return "billing/quota problem — check the provider account's balance and limits"
 	case has("content_filter", "content_policy", "responsible_ai"):
 		return "request blocked by the provider's content filter"
-	case has("context_length", "maximum context", "too many tokens", "reduce the length"):
+	case has("context_length", "maximum context", "too many tokens", "reduce the length") ||
+		types.IsContextWindowExceededError(strings.Join([]string{d.Code, d.Type, d.Message}, " ")):
 		return "input exceeds the model's context window"
 	}
 

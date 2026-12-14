@@ -503,7 +503,7 @@ func (c *OpenAIClient) Chat(ctx context.Context, messages []core.RelayMessage, o
 		}
 	}()
 
-	requestID := resp.Header.Get("X-Request-Id")
+	requestID := core.ExtractRequestID(resp.Header)
 
 	if resp.StatusCode != 200 {
 		detail, readErr := core.ParseProviderError(resp.Body)
@@ -562,7 +562,7 @@ func (c *OpenAIClient) StreamChat(ctx context.Context, messages []core.RelayMess
 		return nil, fmt.Errorf("relay: %s stream request failed: %w", c.providerName, err)
 	}
 
-	requestID := resp.Header.Get("X-Request-Id")
+	requestID := core.ExtractRequestID(resp.Header)
 
 	if resp.StatusCode != 200 {
 		detail, readErr := core.ParseProviderError(resp.Body)

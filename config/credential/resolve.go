@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/GrayCodeAI/relay/catalog/registry"
+	"github.com/GrayCodeAI/relay/credentials"
 )
 
 // CredentialProviderOption is one row for host provider pickers (JSON-safe).
@@ -37,6 +38,9 @@ func ValidateKeyFormat(secret string) error {
 	}
 	if LooksLikePlaceholderSecret(secret) {
 		return errPlaceholderCredential
+	}
+	if _, rej, ok := credentials.NormalizeAPIKey(secret); !ok {
+		return fmt.Errorf("credential: API key contains %s", rej)
 	}
 	if len(secret) < 8 {
 		return errCredentialTooShort
