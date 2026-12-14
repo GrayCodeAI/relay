@@ -10,7 +10,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 ### Added
 
 - Ported DeepSeek Harness LLM, credential, identity, and host-telemetry modules cleanly behind Relay's `engine` v2 contract:
-  - Canonical provider failure taxonomy (`types.IsContextWindowExceededError`, `types.IsQuotaExceededError`, `types.RenderErrorChain`, `core.FailureCode`, `core.ClassifyFailureCode`, `core.NormalizeFailure`), wired into `provider/core/provider_errors.go`.
+  - Canonical provider failure taxonomy (`types.IsContextWindowExceededError`, `types.IsQuotaExceededError`, `types.RenderErrorChain`, `core.FailureCode`, `core.ClassifyFailureCode`, `core.NormalizeFailure`), wired into `provider/core/provider_errors.go` and `engine/classify.go`.
+  - Host-contract DeepSeek facade DTOs in `engine/deepseek_facade.go` (`ErrorChain`, `FailureSnapshot`/`NormalizeFailure`, `NormalizeAPIKey`, `RequiredImageOffload`, `EstimateMessageTokens`, `EstimateToolsTokens`, `ContextPressureTracker`, `CollectHostEnvironment`, `AnonymousUserID`), preserving `engine/host_surface_test.go`.
   - Bounded `normal` / unbounded `always` retry policy resolution, per-provider `RetryStateTracker`, fractional `Retry-After` parsing (`provider/core/retry.go`), and wire-fidelity `CallConfig` pipeline (`provider/resilience/call_config.go`).
   - RFC 9110 `AppIdentity` User-Agent attribution (`RELAY_USER_AGENT_SUFFIX` / `DSH_USER_AGENT_SUFFIX`) wired across `core.UserAgent()`, `core.ExtractRequestID` across `openai` and `anthropic` adapters, SHA-256 `BindThinkingToPrefix` cache validator (`provider/cache/prefix_binding.go`), and collision-checked `PrepareRequestExtensions`.
   - DeepSeek Messages versioned replay validation, `v41` vision-token fixpoint calculator, `RequiredImageOffload`, `DeepSeekFilesClient`, and atomic `DeepSeekUploadIndex`.
