@@ -579,7 +579,7 @@ func (c *AnthropicClient) Chat(ctx context.Context, messages []core.RelayMessage
 		}
 	}()
 
-	requestID := resp.Header.Get("Request-Id")
+	requestID := core.ExtractRequestID(resp.Header)
 	orgID := resp.Header.Get("Anthropic-Organization-Id")
 
 	if resp.StatusCode != 200 {
@@ -616,7 +616,7 @@ func (c *AnthropicClient) StreamChat(ctx context.Context, messages []core.RelayM
 		return nil, fmt.Errorf("relay: anthropic stream request failed: %w", err)
 	}
 
-	requestID := resp.Header.Get("Request-Id")
+	requestID := core.ExtractRequestID(resp.Header)
 
 	if resp.StatusCode != 200 {
 		detail, readErr := core.ParseProviderError(resp.Body)

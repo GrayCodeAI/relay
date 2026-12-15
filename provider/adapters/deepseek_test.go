@@ -63,3 +63,31 @@ func TestDeepSeekClient_Ping(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDeepSeekClient_RequestIDAndAttribution(t *testing.T) {
+	t.Parallel()
+	var gotUA string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUA = r.Header.Get("User-Agent")
+		w.Header().Set("x-deepseek-request-id", "ds-req-99")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"id": "chat",
+			"choices": []map[string]interface{}{
+				{"message": map[string]string{"role": "assistant", "content": "ok"}, "finish_reason": "stop"},
+			},
+		})
+	}))
+	defer server.Close()
+
+	client := NewDeepSeekClient("key", server.URL, &DeepSeekCompat, core.WithRetry(core.NewRetryConfig(0, 0, 0)))
+	resp, err := client.Chat(context.Background(), []core.RelayMessage{{Role: "user", Content: "hi"}}, core.ChatOptions{Model: "deepseek-v4-flash", MaxTokens: 16})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.RequestID != "ds-req-99" {
+		t.Fatalf("RequestID = %q, want ds-req-99", resp.RequestID)
+	}
+	if !strings.Contains(gotUA, core.DefaultAppHomeURL) {
+		t.Fatalf("expected RFC 9110 attribution User-Agent, got %q", gotUA)
+	}
+}

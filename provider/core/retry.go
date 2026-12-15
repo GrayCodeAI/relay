@@ -74,6 +74,11 @@ func (rc RetryConfig) backoffDelay(attempt int, resp *http.Response) time.Durati
 				return time.Duration(secs) * time.Second
 			} else if errors.Is(err, strconv.ErrRange) {
 				return rc.MaxDelay
+			} else if d, ok := ParseRetryAfterHeader(resp.Header); ok {
+				if d > rc.MaxDelay {
+					return rc.MaxDelay
+				}
+				return d
 			}
 			if t, err := http.ParseTime(ra); err == nil {
 				d := time.Until(t)

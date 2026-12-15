@@ -19,8 +19,16 @@ var Version = buildversion.Version
 // SetVersion wires the canonical version into this package.
 func SetVersion(v string) { Version = v }
 
-// UserAgent returns the User-Agent string for HTTP requests.
-func UserAgent() string { return "relay/" + Version }
+// UserAgent returns the User-Agent string for HTTP requests, incorporating RFC
+// 9110 attribution and any validated RELAY_USER_AGENT_SUFFIX / DSH_USER_AGENT_SUFFIX.
+func UserAgent() string {
+	if hdrs, err := AttributionHeaders(nil); err == nil {
+		if ua := hdrs["user-agent"]; ua != "" {
+			return ua
+		}
+	}
+	return "relay/" + Version
+}
 
 var (
 	sharedTransport *http.Transport

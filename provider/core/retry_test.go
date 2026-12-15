@@ -169,6 +169,15 @@ func TestRetryAfterNegativeIsClampedToZero(t *testing.T) {
 	}
 }
 
+func TestRetryAfterFractionalSeconds(t *testing.T) {
+	t.Parallel()
+	cfg := NewRetryConfig(1, 0, 60*time.Second)
+	resp := &http.Response{Header: http.Header{"Retry-After": {"1.25"}}}
+	if got := cfg.backoffDelay(0, resp); got != 1250*time.Millisecond {
+		t.Errorf("fractional Retry-After gave %v, want 1.25s", got)
+	}
+}
+
 func TestRetryParseRetryDelayFromMessage(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
