@@ -79,7 +79,7 @@ symbols are frozen as part of the contract; see
 ## Quick Start
 
 ```bash
-go get github.com/GrayCodeAI/relay@v1.1.0
+go get github.com/GrayCodeAI/relay@v1.2.0
 ```
 
 Requires Go 1.27.2+ and a configured provider credential. Direct dependencies:
@@ -124,9 +124,9 @@ and the [feature-oriented architecture](docs/architecture/FEATURE-MONOREPO.md).
 
 ## Features
 
-### Provider Routing
+### Provider Routing & Adaptive Scoring
 
-Automatically detects and routes to the right provider based on environment variables, config files, or explicit selection.
+Automatically detects and routes to the right provider based on environment variables, config files, or explicit selection. With adaptive routing enabled (`engine.Options.AdaptiveRouting`), Relay scores live deployments using EWMA time-to-first-token (TTFT), error rates, prompt-cache hit ratios, and cost-per-1k-tokens while keeping all metrics available through `(*Engine).CacheTelemetry()` and `(*Engine).RouteTelemetry()`.
 
 ### Model Resolution
 
