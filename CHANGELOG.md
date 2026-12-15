@@ -7,6 +7,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [1.2.0] — 2026-12-15
+
+### Added
+
+- Adaptive latency/cost/error/cache-aware multi-provider routing (`router.AdaptiveScorer`, `router.AdaptiveRouter`, optional `DeploymentRouterOptions.Adaptive`, and `setup.DeploymentProviderFromStateWithOptions` + `setup.WithAdaptiveScorer`) tracking live EWMA latency, TTFT, error rate, prompt-cache hit affinity, and realized cost per 1M tokens across blocking and streaming calls.
+- Live prompt-cache hit-rate telemetry (`provider/observability.CacheHitTelemetry` and `CacheTelemetryProvider`) computing lifetime, rolling-window, and EWMA token-weighted hit ratios, cache-write ratios, TTFT, and estimated cost savings across providers and models.
+- Zero-leak host-contract telemetry & adaptive-routing facade in `engine/telemetry_facade.go` (`engine.Options.AdaptiveRouting`, `(*engine.Engine).CacheTelemetry()`, `ResetCacheTelemetry()`, `RouteTelemetry()`, `ResetRouteTelemetry()`, and standalone `engine.CacheHitTelemetry`), preserving `engine/host_surface_test.go` and all 10 frozen internal symbols.
+
 ## [1.1.0] — 2026-12-15
 
 ### Added

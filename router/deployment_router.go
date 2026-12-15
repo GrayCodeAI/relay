@@ -57,6 +57,7 @@ type DeploymentRouterOptions struct {
 	Deployments    map[string]DeploymentAdapter
 	Routing        RoutingPolicy
 	CircuitBreaker *CircuitBreakerConfig // optional, defaults applied if nil
+	Adaptive       *AdaptiveScorer       // optional; enables EWMA latency/cost/error/cache-aware selection
 }
 
 type DeploymentRouter struct {
@@ -64,6 +65,7 @@ type DeploymentRouter struct {
 	deployments map[string]DeploymentAdapter
 	routing     RoutingPolicy
 	cbConfig    CircuitBreakerConfig
+	adaptive    *AdaptiveScorer
 	statsMu     sync.RWMutex
 	stats       map[string]*atomic.Int64
 	breakersMu  sync.RWMutex
@@ -107,6 +109,7 @@ func NewDeploymentRouter(opts DeploymentRouterOptions) (*DeploymentRouter, error
 		deployments: deployments,
 		routing:     cloneRoutingPolicy(opts.Routing),
 		cbConfig:    cbConfig,
+		adaptive:    opts.Adaptive,
 		stats:       stats,
 		breakers:    make(map[string]*CircuitBreaker, len(deployments)),
 	}
@@ -154,15 +157,21 @@ func (r *DeploymentRouter) Chat(ctx context.Context, messages []core.RelayMessag
 		// re-selecting the same dead endpoint up to stage.Retries times.
 		recentlyFailed := ""
 		for attempt := 0; attempt < attempts; attempt++ {
-			choice, admitted := r.acquireDeploymentChoice(choices, recentlyFailed)
+			choice, admitted := r.acquireDeploymentChoice(target, choices, recentlyFailed)
 			if !admitted {
 				lastErr = fmt.Errorf("stage %d has no available deployments", stageIndex)
 				break
 			}
 			attemptsMade++
+			start := time.Now()
 			resp, err := r.chatWithDeployment(ctx, messages, opts, target, choice.DeploymentID)
 			if err == nil {
 				r.recordSuccess(choice.DeploymentID)
+				var usage *core.RelayUsage
+				if resp != nil {
+					usage = resp.Usage
+				}
+				r.recordAdaptiveSuccess(target, choice.DeploymentID, elapsedDurationMs(start), 0, usage)
 				attachResponseRoute(resp, deploymentRoute(opts, target, choice.DeploymentID, attemptsMade))
 				return resp, nil
 			}
@@ -215,7 +224,7 @@ func (r *DeploymentRouter) StreamChat(ctx context.Context, messages []core.Relay
 			// up to stage.Retries times.
 			recentlyFailed := ""
 			for attempt := 0; attempt < attempts; attempt++ {
-				choice, admitted := r.acquireDeploymentChoice(choices, recentlyFailed)
+				choice, admitted := r.acquireDeploymentChoice(target, choices, recentlyFailed)
 				if !admitted {
 					lastErr = fmt.Errorf("stage %d has no available deployments", stageIndex)
 					break
@@ -412,10 +421,24 @@ func (r *DeploymentRouter) eligibleChoices(target deploymentTarget, stage Routin
 // acquireDeploymentChoice selects and reserves an available deployment. A
 // different request may claim a half-open probe after filtering, so selection
 // retries the remaining candidates before giving up.
-func (r *DeploymentRouter) acquireDeploymentChoice(choices []DeploymentChoice, exclude string) (DeploymentChoice, bool) {
+func (r *DeploymentRouter) acquireDeploymentChoice(target deploymentTarget, choices []DeploymentChoice, exclude string) (DeploymentChoice, bool) {
 	remaining := append([]DeploymentChoice(nil), choices...)
 	for len(remaining) > 0 {
-		choice := selectDeploymentChoice(remaining, exclude)
+		var choice DeploymentChoice
+		if r.adaptive != nil {
+			selected, ok := r.adaptive.Select(r.adaptiveCandidates(target, remaining), exclude)
+			if ok {
+				for _, c := range remaining {
+					if c.DeploymentID == selected.ID {
+						choice = c
+						break
+					}
+				}
+			}
+		}
+		if choice.DeploymentID == "" {
+			choice = selectDeploymentChoice(remaining, exclude)
+		}
 		if r.getCircuitBreaker(choice.DeploymentID).Allow() {
 			return choice, true
 		}
@@ -427,6 +450,45 @@ func (r *DeploymentRouter) acquireDeploymentChoice(choices []DeploymentChoice, e
 		}
 	}
 	return DeploymentChoice{}, false
+}
+
+func (r *DeploymentRouter) adaptiveCandidates(target deploymentTarget, choices []DeploymentChoice) []AdaptiveCandidate {
+	cands := make([]AdaptiveCandidate, 0, len(choices))
+	for _, choice := range choices {
+		cand := AdaptiveCandidate{
+			ID:         choice.DeploymentID,
+			BaseWeight: choice.Weight,
+		}
+		if offering, _, err := r.resolveOffering(target, choice.DeploymentID); err == nil {
+			cand.InputCostPer1M, cand.OutputCostPer1M, cand.CacheReadCostPer1 = offeringRatesPer1M(offering)
+		}
+		cands = append(cands, cand)
+	}
+	return cands
+}
+
+func (r *DeploymentRouter) recordAdaptiveSuccess(target deploymentTarget, deploymentID string, latencyMs, ttftMs float64, usage *core.RelayUsage) {
+	if r.adaptive == nil {
+		return
+	}
+	var inCost, outCost, cacheCost float64
+	if offering, _, err := r.resolveOffering(target, deploymentID); err == nil {
+		inCost, outCost, cacheCost = offeringRatesPer1M(offering)
+	}
+	r.adaptive.RecordSuccess(deploymentID, latencyMs, ttftMs, usage, inCost, outCost, cacheCost)
+}
+
+func offeringRatesPer1M(offering catalog.ModelOffering) (inputPer1M, outputPer1M, cacheReadPer1M float64) {
+	if len(offering.Pricing.RatesPer1M) == 0 {
+		return 0, 0, 0
+	}
+	inputPer1M = offering.Pricing.RatesPer1M["input_tokens"]
+	outputPer1M = offering.Pricing.RatesPer1M["output_tokens"]
+	cacheReadPer1M = offering.Pricing.RatesPer1M["cache_read_input_tokens"]
+	if cacheReadPer1M == 0 {
+		cacheReadPer1M = offering.Pricing.RatesPer1M["cached_input_tokens"]
+	}
+	return inputPer1M, outputPer1M, cacheReadPer1M
 }
 
 // getCircuitBreaker returns or lazily creates a circuit breaker for a deployment.
@@ -609,6 +671,7 @@ func (r *DeploymentRouter) streamWithDeployment(ctx context.Context, out chan<- 
 		return true, err
 	}
 	nativeOpts := optsForOffering(opts, offering)
+	start := time.Now()
 	stream, err := adapter.Provider.StreamChat(ctx, messages, nativeOpts)
 	if err != nil {
 		return true, err
@@ -619,6 +682,8 @@ func (r *DeploymentRouter) streamWithDeployment(ctx context.Context, out chan<- 
 	defer stream.Close()
 	emitted := false
 	var buffered []core.RelayStreamEvent
+	var ttftMs float64
+	var mergedUsage *core.RelayUsage
 	annotate := func(event core.RelayStreamEvent) core.RelayStreamEvent {
 		if event.Route == nil {
 			event.Route = cloneResolvedRoute(&route)
@@ -636,6 +701,19 @@ func (r *DeploymentRouter) streamWithDeployment(ctx context.Context, out chan<- 
 	}
 	for event := range stream.Events {
 		event = annotate(event)
+		if ttftMs == 0 {
+			switch {
+			case event.TTFTms > 0:
+				ttftMs = float64(event.TTFTms)
+			case event.TTFT > 0:
+				ttftMs = float64(event.TTFT)
+			case isOutputEvent(event):
+				ttftMs = elapsedDurationMs(start)
+			}
+		}
+		if event.Usage != nil {
+			mergedUsage = core.MergeUsage(mergedUsage, event.Usage)
+		}
 		if isStreamFailureEvent(event) {
 			if ctx.Err() != nil {
 				// The caller cancelled or its deadline passed; the deployment
@@ -661,6 +739,7 @@ func (r *DeploymentRouter) streamWithDeployment(ctx context.Context, out chan<- 
 			if !flush() || !sendRouterEvent(ctx, out, event) {
 				return false, ctx.Err()
 			}
+			r.recordAdaptiveSuccess(target, deploymentID, elapsedDurationMs(start), ttftMs, mergedUsage)
 			return false, nil
 		}
 		if emitted {
@@ -957,6 +1036,9 @@ func (r *DeploymentRouter) recordFailure(deploymentID string, err error) {
 	}
 	if cb := r.getCircuitBreaker(deploymentID); cb != nil {
 		cb.Failure()
+	}
+	if r.adaptive != nil {
+		r.adaptive.RecordFailure(deploymentID)
 	}
 }
 

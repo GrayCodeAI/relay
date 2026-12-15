@@ -83,6 +83,18 @@ func DeploymentProviderFromCatalog(cfg *config.ProviderConfig, compiled *catalog
 	return deploymentProviderFromCatalog(cfg, compiled, true)
 }
 
+// DeploymentOption configures deployment router construction in setup.
+type DeploymentOption func(*router.DeploymentRouterOptions)
+
+// WithAdaptiveScorer attaches a persistent AdaptiveScorer to the constructed
+// DeploymentRouter so live EWMA latency, cost, error-rate, and cache affinity
+// persist across calls.
+func WithAdaptiveScorer(scorer *router.AdaptiveScorer) DeploymentOption {
+	return func(opts *router.DeploymentRouterOptions) {
+		opts.Adaptive = scorer
+	}
+}
+
 // DeploymentProviderFromState builds a router exclusively from the supplied
 // provider state. It never reads the default credential store, process
 // environment, process-default provider path, or flat-config detection.
@@ -91,7 +103,13 @@ func DeploymentProviderFromState(cfg *config.ProviderConfig, compiled *catalog.C
 	return deploymentProviderFromCatalog(cfg, compiled, false)
 }
 
-func deploymentProviderFromCatalog(cfg *config.ProviderConfig, compiled *catalog.CompiledCatalog, allowAmbient bool) (core.Provider, error) {
+// DeploymentProviderFromStateWithOptions builds a strict state-only deployment
+// router with additive routing options such as adaptive scoring.
+func DeploymentProviderFromStateWithOptions(cfg *config.ProviderConfig, compiled *catalog.CompiledCatalog, opts ...DeploymentOption) (core.Provider, error) {
+	return deploymentProviderFromCatalog(cfg, compiled, false, opts...)
+}
+
+func deploymentProviderFromCatalog(cfg *config.ProviderConfig, compiled *catalog.CompiledCatalog, allowAmbient bool, opts ...DeploymentOption) (core.Provider, error) {
 	if compiled == nil {
 		return nil, fmt.Errorf("deployment provider: catalog is nil")
 	}
@@ -103,11 +121,17 @@ func deploymentProviderFromCatalog(cfg *config.ProviderConfig, compiled *catalog
 	if cfg != nil {
 		routing = cfg.Routing
 	}
-	return router.NewDeploymentRouter(router.DeploymentRouterOptions{
+	routerOpts := router.DeploymentRouterOptions{
 		Catalog:     compiled,
 		Deployments: deployments,
 		Routing:     RouterRoutingPolicy(routing),
-	})
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&routerOpts)
+		}
+	}
+	return router.NewDeploymentRouter(routerOpts)
 }
 
 // ConfiguredDeploymentAdapters maps deployment IDs to live provider clients.
