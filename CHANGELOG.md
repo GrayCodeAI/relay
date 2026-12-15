@@ -7,6 +7,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [1.1.0] — 2026-12-15
+
 ### Added
 
 - Ported DeepSeek Harness LLM, credential, identity, and host-telemetry modules cleanly behind Relay's `engine` v2 contract:
