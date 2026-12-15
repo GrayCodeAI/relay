@@ -15,7 +15,9 @@ import (
 	"github.com/GrayCodeAI/relay/llm"
 	providercache "github.com/GrayCodeAI/relay/provider/cache"
 	"github.com/GrayCodeAI/relay/provider/core"
+	provobs "github.com/GrayCodeAI/relay/provider/observability"
 	"github.com/GrayCodeAI/relay/provider/resilience"
+	"github.com/GrayCodeAI/relay/router"
 	"github.com/GrayCodeAI/relay/setup"
 )
 
@@ -49,6 +51,9 @@ type Options struct {
 	// CacheConfig configures the response cache. Zero value uses sensible
 	// defaults (5min TTL, 100 entries, 0.5 temperature threshold).
 	CacheConfig providercache.CacheConfig
+	// AdaptiveRouting optionally enables live EWMA latency/cost/error/cache-aware
+	// multi-provider deployment scoring persisted across calls on this Engine.
+	AdaptiveRouting AdaptiveRoutingConfig
 }
 
 // Engine is Relay's narrow host facade. It is safe for concurrent use when
@@ -65,6 +70,8 @@ type Engine struct {
 	rateLimitConfig    resilience.AdaptiveRateLimitConfig
 	enableCaching      bool
 	cacheConfig        providercache.CacheConfig
+	cacheTelemetry     *provobs.CacheHitTelemetry
+	adaptiveScorer     *router.AdaptiveScorer
 }
 
 // New constructs a host-facing Relay engine.
@@ -112,6 +119,8 @@ func New(opts Options) (*Engine, error) {
 		rateLimitConfig:    opts.RateLimitConfig,
 		enableCaching:      opts.EnableCaching,
 		cacheConfig:        opts.CacheConfig,
+		cacheTelemetry:     provobs.NewCacheHitTelemetry(),
+		adaptiveScorer:     newAdaptiveScorerForEngine(opts.AdaptiveRouting),
 	}
 	engine.resolveTransport = engine.defaultTransport
 	return engine, nil
@@ -297,6 +306,9 @@ func (e *Engine) resolveProvider(ctx context.Context, req GenerateRequest) (Rout
 		return Route{}, nil, classify("resolve_transport", route,
 			fmt.Errorf("resolved transport is nil for provider %q", route.Provider))
 	}
+	if e.cacheTelemetry != nil {
+		provider = provobs.NewCacheTelemetryProvider(provider, e.cacheTelemetry)
+	}
 	return route, provider, nil
 }
 
@@ -308,7 +320,12 @@ func (e *Engine) defaultTransport(ctx context.Context, route Route) (core.Provid
 	if err != nil {
 		return nil, err
 	}
-	transportProvider, err := setup.DeploymentProviderFromState(cfg, compiled)
+	var transportProvider core.Provider
+	if e.adaptiveScorer != nil {
+		transportProvider, err = setup.DeploymentProviderFromStateWithOptions(cfg, compiled, setup.WithAdaptiveScorer(e.adaptiveScorer))
+	} else {
+		transportProvider, err = setup.DeploymentProviderFromState(cfg, compiled)
+	}
 	if err != nil {
 		return nil, err
 	}
