@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "graycode-relay"
+version = "1.2.0"
+description = "Python client for the Relay HTTP gateway (OpenAI-compatible)"
+requires-python = ">=3.10"
+license = "MIT"
+readme = "README.md"
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.setuptools]
+packages = ["relay_sdk"]

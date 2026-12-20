@@ -35,3 +35,9 @@ go.work.sum
 
 # Lefthook-generated wrappers (logic lives in lefthook.yml)
 .githooks/
+
+# Python SDK test/build artifacts
+*.egg-info/
+uv.lock
+.pytest_cache/
+__pycache__/

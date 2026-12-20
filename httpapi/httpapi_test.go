@@ -1,0 +1,225 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/GrayCodeAI/relay/engine"
+)
+
+// fakeGen is a minimal engine.Generate/Stream/ListModels implementation that
+// records the translated request so tests can assert OpenAI → Relay mapping
+// without touching any provider.
+type fakeGen struct {
+	gotReq   engine.GenerateRequest
+	chatResp *engine.GenerateResponse
+	stream   []engine.Event
+	models   []engine.Model
+}
+
+func (f *fakeGen) Generate(_ context.Context, req engine.GenerateRequest) (*engine.GenerateResponse, error) {
+	f.gotReq = req
+	return f.chatResp, nil
+}
+
+func (f *fakeGen) Stream(_ context.Context, req engine.GenerateRequest) (engine.EventStreamer, error) {
+	f.gotReq = req
+	return &fakeStream{events: f.stream}, nil
+}
+
+func (f *fakeGen) ListModels(_ context.Context, _ string, _ bool) ([]engine.Model, error) {
+	return f.models, nil
+}
+
+type fakeStream struct {
+	events []engine.Event
+	idx    int
+}
+
+func (s *fakeStream) Next() bool { s.idx++; return s.idx <= len(s.events) }
+func (s *fakeStream) Event() engine.Event {
+	if s.idx < 1 || s.idx > len(s.events) {
+		return engine.Event{}
+	}
+	return s.events[s.idx-1]
+}
+func (s *fakeStream) Err() error   { return nil }
+func (s *fakeStream) Close() error { return nil }
+
+func TestChatCompletionTranslatesAndResponds(t *testing.T) {
+	f := &fakeGen{chatResp: &engine.GenerateResponse{
+		Content:      "hello",
+		FinishReason: "stop",
+		Usage:        &engine.Usage{PromptTokens: 3, CompletionTokens: 2, TotalTokens: 5},
+		Route:        &engine.Route{Provider: "openai", Model: "gpt-x"},
+	}}
+	srv := httptest.NewServer(New(f))
+	defer srv.Close()
+
+	body := `{"model":"gpt-x","temperature":0.5,"max_tokens":42,"messages":[{"role":"system","content":"be brief"},{"role":"user","content":"hi"}]}`
+	resp, err := http.Post(srv.URL+"/v1/chat/completions", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	var out chatCompletionResponse
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Model != "gpt-x" || len(out.Choices) != 1 || out.Choices[0].Message.Content != "hello" || out.Choices[0].FinishReason != "stop" {
+		t.Fatalf("response = %+v", out)
+	}
+	if out.Usage == nil || out.Usage.TotalTokens != 5 {
+		t.Fatalf("usage = %+v", out.Usage)
+	}
+	if len(f.gotReq.Messages) != 2 || f.gotReq.Messages[0].Role != "system" || f.gotReq.Messages[1].Content != "hi" {
+		t.Fatalf("translated messages = %+v", f.gotReq.Messages)
+	}
+	if f.gotReq.Limits.MaxOutputTokens != 42 || f.gotReq.Temperature == nil || *f.gotReq.Temperature != 0.5 {
+		t.Fatalf("translated limits/temp = %+v", f.gotReq.Limits)
+	}
+}
+
+func TestChatCompletionToolCallsAndStructuredParts(t *testing.T) {
+	f := &fakeGen{chatResp: &engine.GenerateResponse{Content: "", FinishReason: "tool_calls"}}
+	srv := httptest.NewServer(New(f))
+	defer srv.Close()
+
+	body := `{"model":"m","messages":[{"role":"user","content":[{"type":"text","text":"look"},{"type":"image_url","image_url":{"url":"https://x/y.png"}}]},{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"search","arguments":"{\"q\":1}"}}]},{"role":"tool","tool_call_id":"c1","content":"result"}]}`
+	resp, err := http.Post(srv.URL+"/v1/chat/completions", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if len(f.gotReq.Messages) != 3 {
+		t.Fatalf("messages = %+v", f.gotReq.Messages)
+	}
+	if len(f.gotReq.Messages[0].ContentParts) != 2 {
+		t.Fatalf("content parts = %+v", f.gotReq.Messages[0].ContentParts)
+	}
+	if len(f.gotReq.Messages[1].ToolUse) != 1 || f.gotReq.Messages[1].ToolUse[0].Name != "search" {
+		t.Fatalf("tool_use = %+v", f.gotReq.Messages[1].ToolUse)
+	}
+	if len(f.gotReq.Messages[2].ToolResults) != 1 || f.gotReq.Messages[2].ToolResults[0].ToolUseID != "c1" || f.gotReq.Messages[2].ToolResults[0].Content != "result" {
+		t.Fatalf("tool_results = %+v", f.gotReq.Messages[2].ToolResults)
+	}
+}
+
+func TestChatCompletionRejectsBadRequests(t *testing.T) {
+	f := &fakeGen{chatResp: &engine.GenerateResponse{}}
+	srv := httptest.NewServer(New(f))
+	defer srv.Close()
+	for _, tc := range []string{
+		`{"messages":[{"role":"user","content":"hi"}]}`, // no model
+		`{"model":"m"}`, // no messages
+		`not json`,
+	} {
+		resp, err := http.Post(srv.URL+"/v1/chat/completions", "application/json", strings.NewReader(tc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("body %s: status = %d, want 400", tc, resp.StatusCode)
+		}
+	}
+}
+
+func TestChatStreamEmitsSSE(t *testing.T) {
+	f := &fakeGen{stream: []engine.Event{
+		{Type: engine.EventRouteSelected, Route: &engine.Route{Provider: "openai", Model: "gpt-x"}},
+		{Type: engine.EventContentDelta, Content: "he"},
+		{Type: engine.EventContentDelta, Content: "llo"},
+		{Type: engine.EventDone, StopReason: "stop"},
+	}}
+	srv := httptest.NewServer(New(f))
+	defer srv.Close()
+	resp, err := http.Post(srv.URL+"/v1/chat/completions", "application/json",
+		strings.NewReader(`{"model":"gpt-x","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
+		t.Fatalf("content-type = %q", ct)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(raw), `"content":"he"`) || !strings.Contains(string(raw), `"content":"llo"`) || !strings.Contains(string(raw), "data: [DONE]") {
+		t.Fatalf("sse body missing deltas/DONE:\n%s", raw)
+	}
+}
+
+func TestModelsAndHealth(t *testing.T) {
+	f := &fakeGen{models: []engine.Model{{ID: "gpt-x", ProviderID: "openai"}, {ID: "claude-y", ProviderID: "anthropic"}}}
+	srv := httptest.NewServer(New(f))
+	defer srv.Close()
+	for _, path := range []string{"/healthz", "/ready"} {
+		resp, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s status = %d", path, resp.StatusCode)
+		}
+	}
+	resp, err := http.Get(srv.URL + "/v1/models")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Object string `json:"object"`
+		Data   []struct {
+			ID      string `json:"id"`
+			OwnedBy string `json:"owned_by"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Object != "list" || len(out.Data) != 2 || out.Data[0].ID != "gpt-x" || out.Data[0].OwnedBy != "openai" {
+		t.Fatalf("models = %+v", out)
+	}
+	resp2, _ := http.Get(srv.URL + "/nope")
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown path status = %d, want 404", resp2.StatusCode)
+	}
+}
+
+func TestToGenerateRequestToolsAndStop(t *testing.T) {
+	gr, err := toGenerateRequest(chatRequest{
+		Model:    "m",
+		Messages: []openAIMessage{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+		Tools: []openAITool{{Function: struct {
+			Name        string          `json:"name"`
+			Description string          `json:"description"`
+			Parameters  json.RawMessage `json:"parameters"`
+		}{Name: "search", Description: "find", Parameters: json.RawMessage(`{"type":"object"}`)}}},
+		Stop: json.RawMessage(`["END","STOP"]`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gr.Tools) != 1 || gr.Tools[0].Name != "search" || gr.Tools[0].Parameters["type"] != "object" {
+		t.Fatalf("tools = %+v", gr.Tools)
+	}
+	if len(gr.Options.StopSequences) != 2 || gr.Options.StopSequences[0] != "END" {
+		t.Fatalf("stop sequences = %v", gr.Options.StopSequences)
+	}
+}
+
+var _ = bytes.NewReader

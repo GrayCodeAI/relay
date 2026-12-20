@@ -166,7 +166,12 @@ GitHub OIDC keyless authentication for cloud deployments — mints a short-lived
 
 ### OpenAI-Compatible Proxy
 
-Serves `POST /v1/chat/completions` so existing OpenAI SDK clients can talk to relay unchanged.
+`relay serve` (or any host embedding `relay/httpapi`) serves
+`POST /v1/chat/completions` — including SSE streaming, tool calls, and
+`GET /v1/models` / `GET /healthz` / `GET /ready` — so existing OpenAI SDK
+clients and Python/TypeScript hosts (`sdk/python`, `sdk/typescript`) can talk
+to relay unchanged. Provider credentials stay in relay's secret store; the
+wire never carries keys.
 
 ### Load-Balancing Strategies
 
@@ -195,6 +200,14 @@ Detailed documentation is available in the [docs/](docs/) directory:
 - **[Architecture](docs/ARCHITECTURE.md)** — System design, data flow, and reliability features
 - **[Provider Setup Guide](docs/guides/CREDENTIAL-SETUP-FLOW.md)** — Credential configuration and provider setup
 - **[Dynamic Model Discovery](docs/guides/DYNAMIC-MODEL-DISCOVERY.md)** — Live model discovery architecture
+
+## SDKs
+
+- **Python** — [`sdk/python/`](sdk/python/): `Relay.chat()` / `chat_stream()`, zero deps beyond the standard library.
+- **TypeScript** — [`sdk/typescript/`](sdk/typescript/): `Relay.chat()` / `chatStream()`, Node 20+ `fetch`, no runtime dependencies.
+
+Both talk to the OpenAI-compatible HTTP surface above, so they work with
+`relay serve` or any host embedding `relay/httpapi`.
 
 ## Examples
 

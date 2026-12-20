@@ -1,0 +1,1 @@
+{"name":"@graycodeai/relay","version":"1.2.0","description":"TypeScript client for the Relay HTTP gateway (OpenAI-compatible)","license":"MIT","type":"module","exports":{".":{"types":"./index.d.mts","import":"./index.mjs"}},"files":["index.mjs","index.d.mts","README.md"],"engines":{"node":">=20"}}
