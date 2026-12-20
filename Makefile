@@ -30,7 +30,7 @@ GOVULNCHECK  := $(GOBIN_DIR)/govulncheck
 # Phony declarations (alphabetical).
 # ---------------------------------------------------------------------------
 .PHONY: all bench boundaries build check-replace ci clean cover fmt help lint lint-fix \
-        security test test-10x test-race tidy version vet
+        security test test-10x test-race tidy version vet test-grpc test-sdk-go
 
 boundaries: ## Enforce support-repo import boundaries.
 	bash ./scripts/check-ecosystem-boundaries.sh
@@ -60,6 +60,16 @@ test: ## Run unit tests.
 
 test-race: ## Run unit tests with the race detector.
 	go test ./... -race -count=1 -timeout=180s
+
+# The grpc build tag gates the real gRPC transport; untagged `go test ./...`
+# compiles only the ErrUnimplemented stub, so exercise the tagged build.
+test-grpc: ## Build and test the -tags grpc transport.
+	go build -tags grpc ./internal/grpc/
+	go test -tags grpc ./internal/grpc/ -count=1 -timeout=120s
+
+# internal/sdk/go is a nested module; parent `go test ./...` never sees it.
+test-sdk-go: ## Test the nested Go SDK module.
+	cd internal/sdk/go && go test ./... -count=1 -timeout=120s
 
 test-10x: ## Run tests 10 times to surface flakes.
 	go test ./... -race -count=10 -timeout=600s
@@ -104,7 +114,7 @@ tidy: ## Tidy go.mod / go.sum.
 # ---------------------------------------------------------------------------
 # Composite gate used by CI and pre-push.
 # ---------------------------------------------------------------------------
-ci: version-check tidy fmt vet lint boundaries check-replace test-race security ## Run everything CI runs.
+ci: version-check tidy fmt vet lint boundaries check-replace test-race test-grpc test-sdk-go security ## Run everything CI runs.
 	@echo "All CI checks passed."
 
 # ---------------------------------------------------------------------------
