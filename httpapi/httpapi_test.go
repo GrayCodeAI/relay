@@ -17,10 +17,13 @@ import (
 // records the translated request so tests can assert OpenAI → Relay mapping
 // without touching any provider.
 type fakeGen struct {
-	gotReq   engine.GenerateRequest
-	chatResp *engine.GenerateResponse
-	stream   []engine.Event
-	models   []engine.Model
+	gotReq    engine.GenerateRequest
+	chatResp  *engine.GenerateResponse
+	stream    []engine.Event
+	models    []engine.Model
+	embedReq  engine.EmbeddingRequest
+	embedResp *engine.EmbeddingResponse
+	embedErr  error
 }
 
 func (f *fakeGen) Generate(_ context.Context, req engine.GenerateRequest) (*engine.GenerateResponse, error) {
@@ -35,6 +38,21 @@ func (f *fakeGen) Stream(_ context.Context, req engine.GenerateRequest) (engine.
 
 func (f *fakeGen) ListModels(_ context.Context, _ string, _ bool) ([]engine.Model, error) {
 	return f.models, nil
+}
+
+func (f *fakeGen) Embed(_ context.Context, req engine.EmbeddingRequest) (*engine.EmbeddingResponse, error) {
+	f.embedReq = req
+	if f.embedErr != nil {
+		return nil, f.embedErr
+	}
+	if f.embedResp != nil {
+		return f.embedResp, nil
+	}
+	return &engine.EmbeddingResponse{
+		Model:      req.Model,
+		Embeddings: [][]float32{{0.1, 0.2}, {0.3, 0.4}},
+		Usage:      &engine.Usage{PromptTokens: 2, TotalTokens: 2},
+	}, nil
 }
 
 type fakeStream struct {
@@ -223,3 +241,147 @@ func TestToGenerateRequestToolsAndStop(t *testing.T) {
 }
 
 var _ = bytes.NewReader
+
+func TestEmbeddingsTranslatesAndResponds(t *testing.T) {
+	f := &fakeGen{}
+	srv := httptest.NewServer(New(f))
+	defer srv.Close()
+	resp, err := http.Post(srv.URL+"/v1/embeddings", "application/json", bytes.NewBufferString(`{"model":"embed-x","input":["hello","world"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("status = %d: %s", resp.StatusCode, b)
+	}
+	var out struct {
+		Object string `json:"object"`
+		Model  string `json:"model"`
+		Data   []struct {
+			Object    string    `json:"object"`
+			Index     int       `json:"index"`
+			Embedding []float32 `json:"embedding"`
+		} `json:"data"`
+		Usage struct {
+			PromptTokens int `json:"prompt_tokens"`
+			TotalTokens  int `json:"total_tokens"`
+		} `json:"usage"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Object != "list" || out.Model != "embed-x" || len(out.Data) != 2 || out.Data[1].Index != 1 {
+		t.Fatalf("embeddings response = %+v", out)
+	}
+	if len(f.embedReq.Input) != 2 || f.embedReq.Model != "embed-x" {
+		t.Fatalf("generator saw %+v", f.embedReq)
+	}
+}
+
+func TestEmbeddingsAcceptsSingleStringInput(t *testing.T) {
+	f := &fakeGen{}
+	srv := httptest.NewServer(New(f))
+	defer srv.Close()
+	resp, err := http.Post(srv.URL+"/v1/embeddings", "application/json", bytes.NewBufferString(`{"model":"embed-x","input":"solo"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if len(f.embedReq.Input) != 1 || f.embedReq.Input[0] != "solo" {
+		t.Fatalf("input = %v", f.embedReq.Input)
+	}
+}
+
+func TestEmbeddingsRejectsBadInput(t *testing.T) {
+	f := &fakeGen{}
+	srv := httptest.NewServer(New(f))
+	defer srv.Close()
+	for _, body := range []string{
+		`{"model":"embed-x","input":[]}`,
+		`{"model":"embed-x","input":""}`,
+		`{"model":"embed-x"}`,
+		`not json`,
+	} {
+		resp, err := http.Post(srv.URL+"/v1/embeddings", "application/json", bytes.NewBufferString(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("body %q: status = %d, want 400", body, resp.StatusCode)
+		}
+	}
+}
+
+func TestAPIKeyAuth(t *testing.T) {
+	f := &fakeGen{chatResp: &engine.GenerateResponse{Content: "ok"}}
+	srv := httptest.NewServer(NewWithOptions(f, Options{APIKey: "secret"}))
+	defer srv.Close()
+
+	// No key: 401 on /v1/*.
+	resp, err := http.Get(srv.URL + "/v1/models")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("no key: status = %d, want 401", resp.StatusCode)
+	}
+	// Wrong key: 401.
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/models", nil)
+	req.Header.Set("Authorization", "Bearer wrong")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("wrong key: status = %d, want 401", resp.StatusCode)
+	}
+	// Bearer key: 200.
+	req, _ = http.NewRequest(http.MethodGet, srv.URL+"/v1/models", nil)
+	req.Header.Set("Authorization", "Bearer secret")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("bearer key: status = %d, want 200", resp.StatusCode)
+	}
+	// x-api-key header: 200.
+	req, _ = http.NewRequest(http.MethodGet, srv.URL+"/v1/models", nil)
+	req.Header.Set("x-api-key", "secret")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("x-api-key: status = %d, want 200", resp.StatusCode)
+	}
+	// Health stays open without a key.
+	resp, err = http.Get(srv.URL + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("healthz without key: status = %d", resp.StatusCode)
+	}
+	// No key configured: open.
+	srv2 := httptest.NewServer(New(f))
+	defer srv2.Close()
+	resp, err = http.Get(srv2.URL + "/v1/models")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("no key configured: status = %d", resp.StatusCode)
+	}
+}

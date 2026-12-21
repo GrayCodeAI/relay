@@ -19,6 +19,7 @@ package httpapi
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,15 +39,32 @@ type Generator interface {
 	Generate(ctx context.Context, req engine.GenerateRequest) (*engine.GenerateResponse, error)
 	Stream(ctx context.Context, req engine.GenerateRequest) (engine.EventStreamer, error)
 	ListModels(ctx context.Context, providerID string, refresh bool) ([]engine.Model, error)
+	Embed(ctx context.Context, req engine.EmbeddingRequest) (*engine.EmbeddingResponse, error)
+}
+
+// Options configures a Server.
+type Options struct {
+	// APIKey, when non-empty, requires a bearer token (Authorization:
+	// Bearer <key> or x-api-key header) on every /v1/* route. /healthz
+	// and /ready stay open for load balancers. A non-empty APIKey must
+	// not be used with a non-loopback listen address without TLS.
+	APIKey string
 }
 
 // Server is an http.Handler wrapping a Relay Generator.
 type Server struct {
-	gen Generator
+	gen    Generator
+	apiKey string
 }
 
-// New returns a Server backed by gen.
+// New returns a Server backed by gen with no authentication. Prefer
+// NewWithOptions for any network-exposed deployment.
 func New(gen Generator) *Server { return &Server{gen: gen} }
+
+// NewWithOptions returns a Server backed by gen with the given options.
+func NewWithOptions(gen Generator, opts Options) *Server {
+	return &Server{gen: gen, apiKey: opts.APIKey}
+}
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
@@ -54,13 +72,38 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	case r.Method == http.MethodGet && r.URL.Path == "/ready":
 		s.handleReady(w, r)
-	case r.Method == http.MethodPost && r.URL.Path == "/v1/chat/completions":
-		s.handleChat(w, r)
-	case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
-		s.handleModels(w, r)
+	case strings.HasPrefix(r.URL.Path, "/v1/"):
+		if !s.authorized(r) {
+			writeError(w, http.StatusUnauthorized, "invalid_api_key", "missing or invalid API key")
+			return
+		}
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/chat/completions":
+			s.handleChat(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/embeddings":
+			s.handleEmbeddings(w, r)
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
+			s.handleModels(w, r)
+		default:
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": map[string]any{"message": "not found", "type": "not_found"}})
+		}
 	default:
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": map[string]any{"message": "not found", "type": "not_found"}})
 	}
+}
+
+// authorized reports whether the request carries the configured API key.
+// When no key is configured every request passes.
+func (s *Server) authorized(r *http.Request) bool {
+	if s.apiKey == "" {
+		return true
+	}
+	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if token == "" {
+		token = r.Header.Get("x-api-key")
+	}
+	// Constant-time comparison to avoid timing oracles on the key.
+	return subtle.ConstantTimeCompare([]byte(token), []byte(s.apiKey)) == 1
 }
 
 func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
@@ -502,6 +545,79 @@ func mustJSON(v any) []byte {
 		return []byte(`{"error":"marshal failed"}`)
 	}
 	return b
+}
+
+// --- embeddings -----------------------------------------------------------
+
+type embeddingRequest struct {
+	Model    string          `json:"model"`
+	Input    json.RawMessage `json:"input"` // string or []string
+	Encoding json.RawMessage `json:"encoding_format,omitempty"`
+}
+
+func (s *Server) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "invalid_request", "embeddings requires POST")
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "could not read request body")
+		return
+	}
+	var req embeddingRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON: "+err.Error())
+		return
+	}
+	inputs, err := parseEmbeddingInput(req.Input)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	resp, err := s.gen.Embed(r.Context(), engine.EmbeddingRequest{Model: req.Model, Input: inputs})
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "relay_error", err.Error())
+		return
+	}
+	data := make([]map[string]any, 0, len(resp.Embeddings))
+	for i, vec := range resp.Embeddings {
+		data = append(data, map[string]any{
+			"object":    "embedding",
+			"index":     i,
+			"embedding": vec,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"object": "list",
+		"model":  resp.Model,
+		"data":   data,
+		"usage":  embeddingUsageJSON(resp.Usage),
+	})
+}
+
+// embeddingUsageJSON renders OpenAI-style token usage, tolerating a nil
+// Usage (some providers do not report embedding tokens).
+func embeddingUsageJSON(u *engine.Usage) map[string]any {
+	if u == nil {
+		return map[string]any{"prompt_tokens": 0, "total_tokens": 0}
+	}
+	return map[string]any{"prompt_tokens": u.PromptTokens, "total_tokens": u.TotalTokens}
+}
+
+func parseEmbeddingInput(raw json.RawMessage) ([]string, error) {
+	var single string
+	if err := json.Unmarshal(raw, &single); err == nil {
+		if single == "" {
+			return nil, errors.New("input is required")
+		}
+		return []string{single}, nil
+	}
+	var many []string
+	if err := json.Unmarshal(raw, &many); err != nil || len(many) == 0 {
+		return nil, errors.New("input must be a non-empty string or array of strings")
+	}
+	return many, nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

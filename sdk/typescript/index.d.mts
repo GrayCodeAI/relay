@@ -42,9 +42,10 @@ export interface ModelObject {
 }
 
 export declare class Relay {
-  constructor(baseUrl?: string, opts?: { fetch?: typeof fetch });
+  constructor(baseUrl?: string, opts?: { fetch?: typeof fetch; apiKey?: string });
   ready(): Promise<boolean>;
   listModels(provider?: string): Promise<ModelObject[]>;
+  embeddings(model: string, input: string | string[]): Promise<Record<string, unknown>>;
   chat(model: string, messages: ChatMessage[], opts?: ChatOptions): Promise<ChatResponse>;
   chatStream(model: string, messages: ChatMessage[], opts?: Omit<ChatOptions, "reasoning_effort">): AsyncGenerator<string>;
 }

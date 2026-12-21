@@ -27,6 +27,7 @@ func main() {
 	addr := flag.String("addr", ":8787", "HTTP listen address")
 	stateDir := flag.String("state-dir", "", "state directory for catalog/provider config (default: Relay's host-neutral default)")
 	catalogPath := flag.String("catalog", "", "catalog cache path (default: derived from state-dir / Relay default)")
+	apiKey := flag.String("api-key", os.Getenv("RELAY_API_KEY"), "API key required for /v1/* routes (default: $RELAY_API_KEY; empty = open)")
 	flag.Parse()
 
 	eng, err := engine.New(engine.Options{StateDir: *stateDir, CatalogPath: *catalogPath})
@@ -35,7 +36,7 @@ func main() {
 	}
 	srv := &http.Server{
 		Addr:              *addr,
-		Handler:           httpapi.New(eng),
+		Handler:           httpapi.NewWithOptions(eng, httpapi.Options{APIKey: *apiKey}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go func() {

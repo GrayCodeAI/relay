@@ -32,9 +32,21 @@ class ChatResponse:
 
 
 class Relay:
-    def __init__(self, base_url: str = "http://127.0.0.1:8787", timeout: float = 120.0):
+    def __init__(
+        self,
+        base_url: str = "http://127.0.0.1:8787",
+        timeout: float = 120.0,
+        api_key: str = "",
+    ):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self.api_key = api_key
+
+    def _headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        return headers
 
     def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         data = json.dumps(payload).encode() if payload is not None else None
@@ -42,7 +54,7 @@ class Relay:
             self.base_url + path,
             data=data,
             method=method,
-            headers={"Content-Type": "application/json"},
+            headers=self._headers(),
         )
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
@@ -60,6 +72,12 @@ class Relay:
             return self._request("GET", "/ready")["status"] == "ready"
         except RelayError:
             return False
+
+    def embeddings(self, model: str, input: list[str] | str) -> dict[str, Any]:
+        """Embed inputs; returns the raw OpenAI-shaped response."""
+        return self._request(
+            "POST", "/v1/embeddings", {"model": model, "input": input}
+        )
 
     def list_models(self, provider: str = "") -> list[dict[str, Any]]:
         path = "/v1/models"

@@ -98,3 +98,33 @@ def test_error_raises():
         assert Relay(base + "/nope").ready() is False
     finally:
         srv.shutdown()
+
+def test_embeddings_and_api_key_headers():
+    """embeddings() posts /v1/embeddings and api_key becomes a bearer header."""
+    class EmbeddingStub(Stub):
+        seen_headers = None
+
+        def do_POST(self):
+            if self.path == "/v1/embeddings":
+                EmbeddingStub.seen_headers = dict(self.headers)
+                return self._send(200, {
+                    "object": "list", "model": "embed-x",
+                    "data": [{"object": "embedding", "index": 0, "embedding": [0.1, 0.2]}],
+                    "usage": {"prompt_tokens": 1, "total_tokens": 1},
+                })
+            return super().do_POST()
+
+    from http.server import HTTPServer
+    import threading
+
+    server = HTTPServer(("127.0.0.1", 0), EmbeddingStub)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        client = Relay(f"http://127.0.0.1:{server.server_port}", api_key="k-1")
+        out = client.embeddings("embed-x", ["hello"])
+        assert out["model"] == "embed-x"
+        assert out["data"][0]["embedding"] == [0.1, 0.2]
+        assert EmbeddingStub.seen_headers["Authorization"] == "Bearer k-1"
+    finally:
+        server.shutdown()

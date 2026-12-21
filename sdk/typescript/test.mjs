@@ -66,3 +66,24 @@ test("non-2xx throws RelayError", async () => {
   await assert.rejects(() => r.chat("m", [{ role: "user", content: "hi" }]), (e) => e instanceof RelayError && e.status === 404 && e.message.includes("nope"));
   assert.equal(await r.ready(), false); // ready() swallows transport errors by design
 });
+
+test("apiKey sends Authorization and embeddings posts", async () => {
+  const seen = [];
+  const fetchFn = async (url, init = {}) => {
+    seen.push({ url, headers: init.headers ?? {} });
+    const path = new URL(url).pathname;
+    if (path === "/v1/embeddings") {
+      return new Response(JSON.stringify({
+        object: "list", model: "embed-x",
+        data: [{ object: "embedding", index: 0, embedding: [0.1, 0.2] }],
+        usage: { prompt_tokens: 1, total_tokens: 1 },
+      }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ error: { message: "not found", type: "not_found" } }), { status: 404 });
+  };
+  const client = new Relay("http://127.0.0.1:8787", { fetch: fetchFn, apiKey: "k-1" });
+  const out = await client.embeddings("embed-x", ["hello"]);
+  assert.equal(out.model, "embed-x");
+  assert.equal(out.data[0].embedding[1], 0.2);
+  assert.equal(seen[0].headers.Authorization, "Bearer k-1");
+});

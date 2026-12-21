@@ -12,15 +12,22 @@ export class RelayError extends Error {
 }
 
 export class Relay {
-  constructor(baseUrl = "http://127.0.0.1:8787", { fetch: fetchFn = globalThis.fetch } = {}) {
+  constructor(baseUrl = "http://127.0.0.1:8787", { fetch: fetchFn = globalThis.fetch, apiKey = "" } = {}) {
     this.baseUrl = baseUrl.replace(/\/$/, "");
     this.fetch = fetchFn;
+    this.apiKey = apiKey;
+  }
+
+  #headers(hasBody) {
+    const headers = hasBody ? { "Content-Type": "application/json" } : {};
+    if (this.apiKey) headers.Authorization = `Bearer ${this.apiKey}`;
+    return headers;
   }
 
   async #request(method, path, payload) {
     const res = await this.fetch(this.baseUrl + path, {
       method,
-      headers: payload ? { "Content-Type": "application/json" } : undefined,
+      headers: this.#headers(payload !== undefined),
       body: payload ? JSON.stringify(payload) : undefined,
     });
     const text = await res.text();
@@ -44,6 +51,11 @@ export class Relay {
 
   async listModels(provider) {
     return (await this.#request("GET", "/v1/models" + (provider ? `?provider=${encodeURIComponent(provider)}` : "")))?.data ?? [];
+  }
+
+  /** Embed inputs; returns the raw OpenAI-shaped response. */
+  async embeddings(model, input) {
+    return this.#request("POST", "/v1/embeddings", { model, input });
   }
 
   async chat(model, messages, opts = {}) {
@@ -71,7 +83,7 @@ export class Relay {
     }
     const res = await this.fetch(this.baseUrl + "/v1/chat/completions", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: this.#headers(true),
       body: JSON.stringify(payload),
     });
     if (!res.ok) throw new RelayError(res.status, await res.text());
