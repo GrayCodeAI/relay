@@ -469,9 +469,10 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request, gr eng
 			// the default path emits finish_reason on the final chunk.
 		case engine.EventDone:
 			finish := "stop"
-			if ev.StopReason == "tool_calls" {
+			switch ev.StopReason {
+			case "tool_calls":
 				finish = "tool_calls"
-			} else if ev.StopReason == "length" {
+			case "length":
 				finish = "length"
 			}
 			writeChunk(nil, &finish)
