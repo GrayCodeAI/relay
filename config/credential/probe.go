@@ -20,6 +20,8 @@ type MimoProbeConfig struct {
 	TokenPlanRegion string
 	TokenPlanBase   string
 	PaygBase        string
+	// BaseURL is the address saved for any other provider, empty for the official one.
+	BaseURL string
 }
 
 var mimoProbeConfigLoader func() MimoProbeConfig
@@ -73,7 +75,10 @@ func probeCredentialWithMimo(ctx context.Context, envKey, secret string, mimo Mi
 
 	switch spec.ProbeKind {
 	case registry.ProbeOpenAIModels:
-		baseURL := spec.ProbeBaseURL
+		baseURL := mimo.BaseURL
+		if baseURL == "" {
+			baseURL = spec.ProbeBaseURL
+		}
 		if _, ok := xiaomi.BillingForProvider(spec.ProviderID); ok {
 			baseURL = resolveMimoProbeBaseURL(spec, mimo, allowAmbient)
 			if baseURL == "" {
@@ -83,8 +88,12 @@ func probeCredentialWithMimo(ctx context.Context, envKey, secret string, mimo Mi
 		}
 		return probeOpenAIModels(ctx, baseURL, secret)
 	case registry.ProbeAnthropic:
-		return probeAnthropic(ctx, secret)
+		return probeAnthropic(ctx, mimo.BaseURL, secret)
 	case registry.ProbeGemini:
+		// Requests use the OpenAI-compatible interface, so a saved address speaks that.
+		if mimo.BaseURL != "" {
+			return probeOpenAIModels(ctx, mimo.BaseURL, secret)
+		}
 		return probeGemini(ctx, secret)
 	case registry.ProbeOllama:
 		err := probeOllama(ctx, secret)
@@ -152,8 +161,11 @@ func probeOpenAIModels(ctx context.Context, baseURL, secret string) error {
 	return probehttp.ProbeError(status)
 }
 
-func probeAnthropic(ctx context.Context, secret string) error {
-	status, _, err := probehttp.DoGet(ctx, "https://api.anthropic.com/v1/models", map[string]string{
+func probeAnthropic(ctx context.Context, baseURL, secret string) error {
+	if baseURL == "" {
+		baseURL = "https://api.anthropic.com"
+	}
+	status, _, err := probehttp.DoGet(ctx, strings.TrimRight(baseURL, "/")+"/v1/models", map[string]string{
 		"x-api-key":         secret,
 		"anthropic-version": "2023-06-01",
 	})

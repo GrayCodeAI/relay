@@ -3,6 +3,7 @@ package config
 import (
 	"context"
 
+	"github.com/GrayCodeAI/relay/catalog/registry"
 	"github.com/GrayCodeAI/relay/config/credential"
 )
 
@@ -83,7 +84,11 @@ func ProbeCredential(ctx context.Context, envKey, secret string) error {
 // prefer this over ProbeCredential so an Engine never consults the
 // process-default provider.json path while probing a scoped credential.
 func ProbeCredentialWithProviderConfig(ctx context.Context, envKey, secret string, cfg *ProviderConfig) error {
-	return credential.ProbeCredentialWithMimoStrict(ctx, envKey, secret, mimoProbeConfig(cfg))
+	probe := mimoProbeConfig(cfg)
+	if spec, ok := registry.SpecByEnvVar(envKey); ok {
+		probe.BaseURL = firstEnvFromMap(DiscoveryCredentialsFromState(nil, cfg).Env(), spec.BaseURLEnv)
+	}
+	return credential.ProbeCredentialWithMimoStrict(ctx, envKey, secret, probe)
 }
 
 func mimoProbeConfigFromProvider() credential.MimoProbeConfig {
