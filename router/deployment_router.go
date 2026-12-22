@@ -155,7 +155,9 @@ func (r *DeploymentRouter) Chat(ctx context.Context, messages []core.RelayMessag
 	attemptsMade := 0
 	stages := r.routeFor(target.canonicalModelID)
 	failed := map[string]bool{}
-	for stageIndex, stage := range stages {
+	busy := "" // the first deployment that failed, but only for now
+	for stageIndex := 0; stageIndex < len(stages); stageIndex++ {
+		stage := stages[stageIndex]
 		choices := r.eligibleChoices(target, stage, opts)
 		if len(choices) == 0 {
 			lastErr = r.noChoiceError(stageIndex, stage)
@@ -203,10 +205,14 @@ func (r *DeploymentRouter) Chat(ctx context.Context, messages []core.RelayMessag
 			r.recordFailure(choice.DeploymentID, err)
 			failed[choice.DeploymentID] = true
 			if !IsTransient(err) {
-				if ShouldTryNextDeployment(err) {
-					break
+				if busy == "" && !ShouldTryNextDeployment(err) {
+					return nil, err
 				}
-				return nil, err
+				stages, busy = afterRefusal(stages, stageIndex, err, busy), ""
+				break
+			}
+			if busy == "" {
+				busy = choice.DeploymentID
 			}
 			recentlyFailed = choice.DeploymentID
 		}
@@ -251,6 +257,20 @@ func (r *DeploymentRouter) attemptContext(ctx context.Context, target deployment
 	return core.WithoutRetries(ctx), nil
 }
 
+// afterRefusal returns the route to follow once a deployment of stageIndex
+// refused the request for good. If an earlier one was only busy, it was given
+// up quickly because this one seemed able to stand in, so it is asked again at
+// the end, now with its client's retries.
+func afterRefusal(stages []RoutingStage, stageIndex int, refusal error, busy string) []RoutingStage {
+	if !ShouldTryNextDeployment(refusal) {
+		stages = stages[:stageIndex+1]
+	}
+	if busy == "" {
+		return stages
+	}
+	return append(slices.Clip(stages), RoutingStage{Deployments: []DeploymentChoice{{DeploymentID: busy, Weight: 100}}})
+}
+
 func (r *DeploymentRouter) StreamChat(ctx context.Context, messages []core.RelayMessage, opts core.ChatOptions) (*core.StreamResult, error) {
 	target, err := r.resolveTarget(opts.Model)
 	if err != nil {
@@ -265,7 +285,9 @@ func (r *DeploymentRouter) StreamChat(ctx context.Context, messages []core.Relay
 		attemptsMade := 0
 		stages := r.routeFor(target.canonicalModelID)
 		failed := map[string]bool{}
-		for stageIndex, stage := range stages {
+		busy := "" // the first deployment that failed, but only for now
+		for stageIndex := 0; stageIndex < len(stages); stageIndex++ {
+			stage := stages[stageIndex]
 			choices := r.eligibleChoices(target, stage, opts)
 			if len(choices) == 0 {
 				lastErr = r.noChoiceError(stageIndex, stage)
@@ -321,11 +343,15 @@ func (r *DeploymentRouter) StreamChat(ctx context.Context, messages []core.Relay
 					return
 				}
 				if !isRetryableStreamFailure(err) {
-					if ShouldTryNextDeployment(err) {
-						break
+					if busy == "" && !ShouldTryNextDeployment(err) {
+						sendRouterEvent(streamCtx, out, routerErrorEvent(err, route))
+						return
 					}
-					sendRouterEvent(streamCtx, out, routerErrorEvent(err, route))
-					return
+					stages, busy = afterRefusal(stages, stageIndex, err, busy), ""
+					break
+				}
+				if busy == "" {
+					busy = choice.DeploymentID
 				}
 				recentlyFailed = choice.DeploymentID
 			}

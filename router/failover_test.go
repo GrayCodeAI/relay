@@ -136,6 +136,24 @@ func TestFailoverDoesNotWaitForTheClientsRetries(t *testing.T) {
 	})
 }
 
+// A second key that is expired or out of credit must not turn a brief outage of
+// the chosen provider into a failure: that one is asked again, patiently.
+func TestABusyDeploymentIsAskedAgainWhenTheOthersRefuse(t *testing.T) {
+	for _, refusal := range []int{401, 402, 404} {
+		t.Run(fmt.Sprint(refusal), func(t *testing.T) {
+			bothWays(t, func(t *testing.T, ask func(context.Context, *DeploymentRouter) error) {
+				direct, vertex := &scripted{errs: []error{status(429), status(503)}}, &scripted{errs: []error{status(refusal)}}
+				if err := ask(t.Context(), newFailover(t, nil, direct, vertex)); err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(direct.retries, []bool{false, false, true}) || vertex.calls != 1 {
+					t.Fatalf("client retries: %v, and %d calls to the other; want a last call with, after one to the other", direct.retries, vertex.calls)
+				}
+			})
+		})
+	}
+}
+
 func TestTheOnlyDeploymentKeepsTheClientsRetries(t *testing.T) {
 	bothWays(t, func(t *testing.T, ask func(context.Context, *DeploymentRouter) error) {
 		direct := &scripted{}
