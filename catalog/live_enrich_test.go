@@ -43,8 +43,8 @@ func TestFetchLiveModelEntriesForProvider_ConcentratePublicCatalogNeedsNoKey(t *
 func TestFetchLiveProviderCatalog_SkipsProvidersWithoutCredentials(t *testing.T) {
 	t.Parallel()
 	cat, enrichment := catalog.FetchLiveProviderCatalog(map[string]string{})
-	if len(cat.Models) == 0 {
-		t.Fatal("expected seed models in catalog")
+	if len(cat.Models) != 0 || len(cat.Offerings) != 0 {
+		t.Fatalf("no provider was asked, but the catalog has %d models", len(cat.Models))
 	}
 	if len(enrichment) != len(registry.All()) {
 		t.Fatalf("expected enrichment for all %d providers, got %d", len(registry.All()), len(enrichment))

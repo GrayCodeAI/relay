@@ -100,7 +100,7 @@ func refreshProvider(ctx context.Context, providerID string, opts ProviderRefres
 	}
 
 	generatedAt := time.Now().UTC().Truncate(time.Second)
-	cat := catalog.SeedCatalog()
+	cat := catalog.BootstrapCatalog()
 	cat.SchemaVersion = catalog.CatalogSchemaVersion
 	cat.GeneratedAt = generatedAt
 	cat.StaleAfter = generatedAt.Add(catalog.LiveStaleDuration)

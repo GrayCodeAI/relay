@@ -20,7 +20,7 @@ func FetchLiveProviderCatalogWithContext(ctx context.Context, env map[string]str
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	cat := SeedCatalog()
+	cat := BootstrapCatalog()
 	EnsureDeploymentEnvFallbacks(&cat)
 	EnsureCredentialRegistryInCatalog(&cat)
 
