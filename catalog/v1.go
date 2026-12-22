@@ -168,6 +168,21 @@ type Pricing struct {
 	Source            string             `json:"source,omitempty"`
 }
 
+// PerMillion returns the input and output rates per million tokens. known is
+// false when the catalog lacks a full price; the zero rates it then returns
+// don't mean the model is free.
+func (p Pricing) PerMillion() (input, output float64, known bool) {
+	if p.Status == PricingFree {
+		return 0, 0, true
+	}
+	input, hasInput := p.RatesPer1M["input_tokens"]
+	output, hasOutput := p.RatesPer1M["output_tokens"]
+	if p.Status == PricingUnknown || !hasInput || !hasOutput || input < 0 || output < 0 {
+		return 0, 0, false
+	}
+	return input, output, p.Status == PricingKnown || input > 0 || output > 0
+}
+
 // CapabilitySetFromEntry builds a CapabilitySet from a live entry's features.
 func CapabilitySetFromEntry(e live.Entry) CapabilitySet {
 	set := CapabilitySet{ServerTools: map[string]CapabilityState{}}

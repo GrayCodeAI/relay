@@ -183,7 +183,13 @@ type AdaptiveRateLimitConfig struct {
 type AdaptiveRateLimitProvider struct {
 	inner  Provider
 	config AdaptiveRateLimitConfig
-	mu     sync.Mutex
+	*rateLimitUsage
+}
+
+// rateLimitUsage is what has been used of the limits, which several
+// AdaptiveRateLimitProviders may share.
+type rateLimitUsage struct {
+	mu sync.Mutex
 
 	// RPM tracking: timestamps of requests in the current window
 	rpmWindow    []time.Time
@@ -228,16 +234,20 @@ func NewAdaptiveRateLimitProvider(inner Provider, config AdaptiveRateLimitConfig
 	}
 	rpmLimit := config.RPMLimit
 	tpmLimit := config.TPMLimit
-	return &AdaptiveRateLimitProvider{
-		inner:        inner,
-		config:       config,
+	return &AdaptiveRateLimitProvider{inner: inner, config: config, rateLimitUsage: &rateLimitUsage{
 		rpmWindow:    make([]time.Time, 0, 64),
 		rpmRemaining: -1,
 		rpmLimit:     rpmLimit,
 		tpmWindow:    make([]tpmEntry, 0, 64),
 		tpmRemaining: -1,
 		tpmLimit:     tpmLimit,
-	}, nil
+	}}, nil
+}
+
+// Wrap returns an AdaptiveRateLimitProvider for inner that counts against the
+// same limits as a.
+func (a *AdaptiveRateLimitProvider) Wrap(inner Provider) *AdaptiveRateLimitProvider {
+	return &AdaptiveRateLimitProvider{inner: inner, config: a.config, rateLimitUsage: a.rateLimitUsage}
 }
 
 // Name returns the inner provider name suffixed with "/adaptive-ratelimit".

@@ -128,3 +128,27 @@ func (cb *CircuitBreaker) Reset() {
 	cb.state = CircuitClosed
 	cb.probeInFlight = false
 }
+
+// CircuitBreakers holds a breaker per deployment. It is safe for concurrent
+// use, and several routers may share it.
+type CircuitBreakers struct {
+	cfg  CircuitBreakerConfig
+	mu   sync.Mutex
+	byID map[string]*CircuitBreaker
+}
+
+// NewCircuitBreakers returns an empty set whose breakers use cfg.
+func NewCircuitBreakers(cfg CircuitBreakerConfig) *CircuitBreakers {
+	return &CircuitBreakers{cfg: cfg, byID: map[string]*CircuitBreaker{}}
+}
+
+func (b *CircuitBreakers) get(deploymentID string) *CircuitBreaker {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	breaker, ok := b.byID[deploymentID]
+	if !ok {
+		breaker = NewCircuitBreaker(b.cfg.Threshold, b.cfg.Cooldown)
+		b.byID[deploymentID] = breaker
+	}
+	return breaker
+}

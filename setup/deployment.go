@@ -95,6 +95,21 @@ func WithAdaptiveScorer(scorer *router.AdaptiveScorer) DeploymentOption {
 	}
 }
 
+// WithProvider makes the router try providerID's deployments first.
+func WithProvider(providerID string) DeploymentOption {
+	return func(opts *router.DeploymentRouterOptions) {
+		opts.Provider = providerID
+	}
+}
+
+// WithCircuitBreakers makes the router use breakers that outlive it, so a
+// deployment that keeps failing stays paused across requests.
+func WithCircuitBreakers(breakers *router.CircuitBreakers) DeploymentOption {
+	return func(opts *router.DeploymentRouterOptions) {
+		opts.Breakers = breakers
+	}
+}
+
 // DeploymentProviderFromState builds a router exclusively from the supplied
 // provider state. It never reads the default credential store, process
 // environment, process-default provider path, or flat-config detection.
@@ -109,7 +124,21 @@ func DeploymentProviderFromStateWithOptions(cfg *config.ProviderConfig, compiled
 	return deploymentProviderFromCatalog(cfg, compiled, false, opts...)
 }
 
+// DeploymentRouterFromState is DeploymentProviderFromStateWithOptions for
+// callers that also ask the router where it would send a request.
+func DeploymentRouterFromState(cfg *config.ProviderConfig, compiled *catalog.CompiledCatalog, opts ...DeploymentOption) (*router.DeploymentRouter, error) {
+	return deploymentRouterFromCatalog(cfg, compiled, false, opts...)
+}
+
 func deploymentProviderFromCatalog(cfg *config.ProviderConfig, compiled *catalog.CompiledCatalog, allowAmbient bool, opts ...DeploymentOption) (core.Provider, error) {
+	deployments, err := deploymentRouterFromCatalog(cfg, compiled, allowAmbient, opts...)
+	if err != nil {
+		return nil, err // not a typed nil in the interface
+	}
+	return deployments, nil
+}
+
+func deploymentRouterFromCatalog(cfg *config.ProviderConfig, compiled *catalog.CompiledCatalog, allowAmbient bool, opts ...DeploymentOption) (*router.DeploymentRouter, error) {
 	if compiled == nil {
 		return nil, fmt.Errorf("deployment provider: catalog is nil")
 	}

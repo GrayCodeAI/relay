@@ -35,7 +35,7 @@ func (e *Engine) Embed(ctx context.Context, req EmbeddingRequest) (*EmbeddingRes
 	if len(req.Input) == 0 {
 		return nil, fmt.Errorf("relay engine: embedding input is required")
 	}
-	route, err := e.resolveSelection(ctx, SelectionRequest{
+	route, _, err := e.resolveSelection(ctx, SelectionRequest{
 		Preference: Preference{PreferredModelID: req.Model},
 	})
 	if err != nil {

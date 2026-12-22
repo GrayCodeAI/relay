@@ -57,19 +57,24 @@ type DeploymentRouterOptions struct {
 	Deployments    map[string]DeploymentAdapter
 	Routing        RoutingPolicy
 	CircuitBreaker *CircuitBreakerConfig // optional, defaults applied if nil
-	Adaptive       *AdaptiveScorer       // optional; enables EWMA latency/cost/error/cache-aware selection
+	// Breakers, when set, outlives this router: a host that builds a router
+	// per request passes the same set each time. CircuitBreaker is then unused.
+	Breakers *CircuitBreakers
+	// Provider is the provider the user chose: its deployments are tried
+	// before anyone else's. A policy written for the exact model still wins.
+	Provider string
+	Adaptive *AdaptiveScorer // optional; enables EWMA latency/cost/error/cache-aware selection
 }
 
 type DeploymentRouter struct {
 	catalog     *catalog.CompiledCatalog
 	deployments map[string]DeploymentAdapter
 	routing     RoutingPolicy
-	cbConfig    CircuitBreakerConfig
+	provider    string
 	adaptive    *AdaptiveScorer
 	statsMu     sync.RWMutex
 	stats       map[string]*atomic.Int64
-	breakersMu  sync.RWMutex
-	breakers    map[string]*CircuitBreaker
+	breakers    *CircuitBreakers
 }
 
 var _ core.Provider = (*DeploymentRouter)(nil)
@@ -100,18 +105,22 @@ func NewDeploymentRouter(opts DeploymentRouterOptions) (*DeploymentRouter, error
 		deployments[id] = adapter
 		stats[id] = &atomic.Int64{}
 	}
-	cbConfig := DefaultCircuitBreakerConfig()
-	if opts.CircuitBreaker != nil {
-		cbConfig = *opts.CircuitBreaker
+	breakers := opts.Breakers
+	if breakers == nil {
+		cbConfig := DefaultCircuitBreakerConfig()
+		if opts.CircuitBreaker != nil {
+			cbConfig = *opts.CircuitBreaker
+		}
+		breakers = NewCircuitBreakers(cbConfig)
 	}
 	router := &DeploymentRouter{
 		catalog:     opts.Catalog,
 		deployments: deployments,
 		routing:     cloneRoutingPolicy(opts.Routing),
-		cbConfig:    cbConfig,
+		provider:    catalog.CanonicalProviderID(strings.TrimSpace(opts.Provider)),
 		adaptive:    opts.Adaptive,
 		stats:       stats,
-		breakers:    make(map[string]*CircuitBreaker, len(deployments)),
+		breakers:    breakers,
 	}
 	return router, nil
 }
@@ -145,7 +154,7 @@ func (r *DeploymentRouter) Chat(ctx context.Context, messages []core.RelayMessag
 	for stageIndex, stage := range r.routeFor(target.canonicalModelID) {
 		choices := r.eligibleChoices(target, stage, opts)
 		if len(choices) == 0 {
-			lastErr = fmt.Errorf("stage %d has no eligible deployments", stageIndex)
+			lastErr = r.noChoiceError(stageIndex, stage)
 			continue
 		}
 		attempts := stage.Retries + 1
@@ -172,7 +181,7 @@ func (r *DeploymentRouter) Chat(ctx context.Context, messages []core.RelayMessag
 					usage = resp.Usage
 				}
 				r.recordAdaptiveSuccess(target, choice.DeploymentID, elapsedDurationMs(start), 0, usage)
-				attachResponseRoute(resp, deploymentRoute(opts, target, choice.DeploymentID, attemptsMade))
+				attachResponseRoute(resp, r.deploymentRoute(opts, target, choice.DeploymentID, attemptsMade))
 				return resp, nil
 			}
 			lastErr = err
@@ -212,7 +221,7 @@ func (r *DeploymentRouter) StreamChat(ctx context.Context, messages []core.Relay
 		for stageIndex, stage := range r.routeFor(target.canonicalModelID) {
 			choices := r.eligibleChoices(target, stage, opts)
 			if len(choices) == 0 {
-				lastErr = fmt.Errorf("stage %d has no eligible deployments", stageIndex)
+				lastErr = r.noChoiceError(stageIndex, stage)
 				continue
 			}
 			attempts := stage.Retries + 1
@@ -230,7 +239,7 @@ func (r *DeploymentRouter) StreamChat(ctx context.Context, messages []core.Relay
 					break
 				}
 				attemptsMade++
-				route := deploymentRoute(opts, target, choice.DeploymentID, attemptsMade)
+				route := r.deploymentRoute(opts, target, choice.DeploymentID, attemptsMade)
 				lastRoute = route
 				if !sendRouterEvent(streamCtx, out, core.RelayStreamEvent{Type: "route_changed", Route: route}) {
 					return
@@ -284,6 +293,42 @@ func (r *DeploymentRouter) Stats() map[string]int64 {
 		out[id] = counter.Load()
 	}
 	return out
+}
+
+// RouteCandidate is a deployment a request for a model may be sent to.
+type RouteCandidate struct {
+	// Stage counts from 0; a stage is tried once every earlier one failed.
+	Stage        int
+	DeploymentID string
+	ProviderID   string
+	Weight       int
+	Offering     catalog.ModelOffering
+	// Paused is set while the deployment's circuit breaker is open.
+	Paused bool
+}
+
+// Candidates lists the deployments a request for model may be sent to, in the
+// order of their stages, without calling any of them.
+func (r *DeploymentRouter) Candidates(model string) ([]RouteCandidate, error) {
+	target, err := r.resolveTarget(model)
+	if err != nil {
+		return nil, err
+	}
+	var out []RouteCandidate
+	for i, stage := range r.routeFor(target.canonicalModelID) {
+		for _, choice := range stage.Deployments {
+			offering, _, err := r.resolveOffering(target, choice.DeploymentID)
+			if err != nil || choice.Weight <= 0 {
+				continue
+			}
+			out = append(out, RouteCandidate{
+				Stage: i, DeploymentID: choice.DeploymentID, Weight: choice.Weight, Offering: offering,
+				ProviderID: r.catalog.DeploymentsByID[choice.DeploymentID].ProviderID,
+				Paused:     !r.getCircuitBreaker(choice.DeploymentID).Ready(),
+			})
+		}
+	}
+	return out, nil
 }
 
 type deploymentTarget struct {
@@ -347,32 +392,63 @@ func (r *DeploymentRouter) resolveViaConfiguredDeployments(requested string) (de
 }
 
 func (r *DeploymentRouter) routeFor(canonicalModelID string) []RoutingStage {
-	var stages []RoutingStage
-	if explicit, ok := r.routing.Models[canonicalModelID]; ok && len(explicit) > 0 {
-		stages = cloneRoutingStages(explicit)
-	} else {
-		providerID := ownerProviderID(canonicalModelID)
-		if model := r.catalog.ModelsByID[canonicalModelID]; model.ID != "" {
-			providerID = model.ProviderID
-		}
-		if providerID != "" {
-			if explicit, ok := r.routing.Providers[providerID]; ok && len(explicit) > 0 {
-				stages = cloneRoutingStages(explicit)
+	if explicit := r.routing.Models[canonicalModelID]; len(explicit) > 0 {
+		return appendAutomaticFallback(cloneRoutingStages(explicit), r.automaticStages(canonicalModelID))
+	}
+	return r.providerFirst(r.policyStages(canonicalModelID))
+}
+
+// providerFirst moves the chosen provider's deployments ahead of the others,
+// keeping the order within each group.
+func (r *DeploymentRouter) providerFirst(stages []RoutingStage) []RoutingStage {
+	if r.provider == "" {
+		return stages
+	}
+	var own, others []RoutingStage
+	for _, stage := range stages {
+		var mine, rest []DeploymentChoice
+		for _, choice := range stage.Deployments {
+			if catalog.CanonicalProviderID(r.catalog.DeploymentsByID[choice.DeploymentID].ProviderID) == r.provider {
+				mine = append(mine, choice)
 			} else {
-				for key, explicit := range r.routing.Providers {
-					if catalog.CanonicalProviderID(key) == providerID && len(explicit) > 0 {
-						stages = cloneRoutingStages(explicit)
-						break
-					}
+				rest = append(rest, choice)
+			}
+		}
+		if len(mine) > 0 {
+			own = append(own, RoutingStage{Deployments: mine, Retries: stage.Retries})
+		}
+		if len(rest) > 0 {
+			others = append(others, RoutingStage{Deployments: rest, Retries: stage.Retries})
+		}
+	}
+	return append(own, others...)
+}
+
+// policyStages is the provider or default policy for a model, then every other
+// deployment that serves it.
+func (r *DeploymentRouter) policyStages(canonicalModelID string) []RoutingStage {
+	var stages []RoutingStage
+	providerID := ownerProviderID(canonicalModelID)
+	if model := r.catalog.ModelsByID[canonicalModelID]; model.ID != "" {
+		providerID = model.ProviderID
+	}
+	if providerID != "" {
+		if explicit, ok := r.routing.Providers[providerID]; ok && len(explicit) > 0 {
+			stages = cloneRoutingStages(explicit)
+		} else {
+			for key, explicit := range r.routing.Providers {
+				if catalog.CanonicalProviderID(key) == providerID && len(explicit) > 0 {
+					stages = cloneRoutingStages(explicit)
+					break
 				}
 			}
 		}
-		if len(stages) == 0 {
-			if r.routing.Default != nil {
-				stages = cloneRoutingStages(r.routing.Default)
-			} else {
-				return r.automaticStages(canonicalModelID)
-			}
+	}
+	if len(stages) == 0 {
+		if r.routing.Default != nil {
+			stages = cloneRoutingStages(r.routing.Default)
+		} else {
+			return r.automaticStages(canonicalModelID)
 		}
 	}
 	return appendAutomaticFallback(stages, r.automaticStages(canonicalModelID))
@@ -461,6 +537,7 @@ func (r *DeploymentRouter) adaptiveCandidates(target deploymentTarget, choices [
 		}
 		if offering, _, err := r.resolveOffering(target, choice.DeploymentID); err == nil {
 			cand.InputCostPer1M, cand.OutputCostPer1M, cand.CacheReadCostPer1 = offeringRatesPer1M(offering)
+			cand.Free = offering.Pricing.Status == catalog.PricingFree || r.catalog.DeploymentsByID[choice.DeploymentID].Local
 		}
 		cands = append(cands, cand)
 	}
@@ -491,24 +568,18 @@ func offeringRatesPer1M(offering catalog.ModelOffering) (inputPer1M, outputPer1M
 	return inputPer1M, outputPer1M, cacheReadPer1M
 }
 
-// getCircuitBreaker returns or lazily creates a circuit breaker for a deployment.
 func (r *DeploymentRouter) getCircuitBreaker(deploymentID string) *CircuitBreaker {
-	r.breakersMu.RLock()
-	if cb, ok := r.breakers[deploymentID]; ok {
-		r.breakersMu.RUnlock()
-		return cb
-	}
-	r.breakersMu.RUnlock()
+	return r.breakers.get(deploymentID)
+}
 
-	r.breakersMu.Lock()
-	defer r.breakersMu.Unlock()
-	// Double-check after acquiring write lock.
-	if cb, ok := r.breakers[deploymentID]; ok {
-		return cb
+// noChoiceError explains why no deployment of a stage can take a request.
+func (r *DeploymentRouter) noChoiceError(stageIndex int, stage RoutingStage) error {
+	for _, choice := range stage.Deployments {
+		if choice.Weight > 0 && !r.getCircuitBreaker(choice.DeploymentID).Ready() {
+			return fmt.Errorf("stage %d: deployment %q is temporarily unavailable: paused after repeated failures", stageIndex, choice.DeploymentID)
+		}
 	}
-	cb := NewCircuitBreaker(r.cbConfig.Threshold, r.cbConfig.Cooldown)
-	r.breakers[deploymentID] = cb
-	return cb
+	return fmt.Errorf("stage %d has no eligible deployments", stageIndex)
 }
 
 func (r *DeploymentRouter) chatWithDeployment(ctx context.Context, messages []core.RelayMessage, opts core.ChatOptions, target deploymentTarget, deploymentID string) (*core.RelayResponse, error) {
@@ -522,8 +593,14 @@ func (r *DeploymentRouter) chatWithDeployment(ctx context.Context, messages []co
 
 // deploymentRoute describes the deployment that served (or is serving) a
 // request, so hosts can attribute usage and price to the actual backend.
-func deploymentRoute(opts core.ChatOptions, target deploymentTarget, deploymentID string, attempts int) *llm.ResolvedRoute {
+//
+// The provider keeps the caller's spelling ("gemini", not "google") unless
+// the deployment belongs to someone else.
+func (r *DeploymentRouter) deploymentRoute(opts core.ChatOptions, target deploymentTarget, deploymentID string, attempts int) *llm.ResolvedRoute {
 	provider := strings.TrimSpace(opts.Provider)
+	if owner := r.catalog.DeploymentsByID[deploymentID].ProviderID; owner != "" && catalog.CanonicalProviderID(provider) != catalog.CanonicalProviderID(owner) {
+		provider = owner
+	}
 	if provider == "" {
 		provider = ownerProviderID(target.canonicalModelID)
 	}

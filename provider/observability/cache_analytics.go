@@ -133,7 +133,9 @@ func pricePerToken(model string, isInput bool) float64 {
 	}
 }
 
-// PricePerToken returns the catalog-derived USD price for one token.
+// PricePerToken guesses the USD price of one token from the model's family
+// name; an unfamiliar name gets a middling price. It is for rough estimates:
+// the catalog's Pricing says what a provider really charges.
 func PricePerToken(model string, isInput bool) float64 {
 	return pricePerToken(model, isInput)
 }

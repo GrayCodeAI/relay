@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -234,5 +235,25 @@ func TestDeploymentRouterWithAdaptiveScorerPrefersFasterCheaperDeployment(t *tes
 	}
 	if _, err := ar.Chat(context.Background(), nil, core.ChatOptions{}); err == nil {
 		t.Fatalf("expected error on non-transient failure")
+	}
+}
+
+// An unknown price is neither the cheapest nor the dearest; a free one is the
+// cheapest.
+func TestAdaptiveScorerRanksUnknownPricesInTheMiddle(t *testing.T) {
+	scorer := NewAdaptiveScorer(AdaptiveScorerConfig{CostWeight: 1})
+	ranked := scorer.Rank([]AdaptiveCandidate{
+		{ID: "a-unknown"},
+		{ID: "b-dear", InputCostPer1M: 10, OutputCostPer1M: 10},
+		{ID: "c-cheap", InputCostPer1M: 1, OutputCostPer1M: 1},
+		{ID: "d-free", Free: true},
+	})
+	var order []string
+	for _, candidate := range ranked {
+		order = append(order, candidate.ID)
+	}
+	// The median of 0, 1 and 10 is 1, so the unknown one ties with the cheap one.
+	if want := []string{"d-free", "a-unknown", "c-cheap", "b-dear"}; !slices.Equal(order, want) {
+		t.Fatalf("order = %v, want %v", order, want)
 	}
 }

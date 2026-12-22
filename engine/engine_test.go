@@ -122,18 +122,6 @@ func TestValidateGenerateRequest(t *testing.T) {
 	}
 }
 
-func TestModelPriceKnownContract(t *testing.T) {
-	if !modelPriceKnown("openrouter/model:free", "", 0, 0, 0) {
-		t.Fatal("explicitly free model should have known zero price")
-	}
-	if !modelPriceKnown("model", "Model", 0, 0, 128000) {
-		t.Fatal("catalog model with context metadata should have known price")
-	}
-	if modelPriceKnown("model", "Model", 0, 0, 0) {
-		t.Fatal("bare live model row should keep price unknown")
-	}
-}
-
 func TestMessageConversionPreservesToolsAndMultimodalParts(t *testing.T) {
 	messages := toClientMessages([]Message{{
 		Role: "user", Content: "inspect", ContentParts: []ContentPart{{Type: "image_url", ImageURL: &llm.ImageURLPart{URL: "https://example.test/image.png", Detail: "high"}}},
@@ -349,7 +337,7 @@ func TestSelectCompatibleModelUsesCapabilitiesAndIntent(t *testing.T) {
 	model, provider := selectCompatibleModel(compiled, SelectionRequest{
 		Requirements: Requirements{Tools: true, MinimumContext: 100_000},
 		Preference:   Preference{Intent: llm.IntentEconomical},
-	})
+	}, nil)
 	if model != "vendor/cheap" || provider != "vendor" {
 		t.Fatalf("selected %q via %q, want vendor/cheap via vendor", model, provider)
 	}
@@ -357,7 +345,7 @@ func TestSelectCompatibleModelUsesCapabilitiesAndIntent(t *testing.T) {
 	model, _ = selectCompatibleModel(compiled, SelectionRequest{
 		Requirements: Requirements{Tools: true, MinimumContext: 150_000},
 		Preference:   Preference{Intent: llm.IntentReasoning},
-	})
+	}, nil)
 	if model != "vendor/rich" {
 		t.Fatalf("selected %q, want vendor/rich", model)
 	}

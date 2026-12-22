@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/GrayCodeAI/relay/catalog"
@@ -66,12 +67,14 @@ type Engine struct {
 	remoteCatalogURL   string
 	customGateways     map[string]CustomGateway
 	resolveTransport   func(context.Context, Route) (core.Provider, error)
-	enableRateLimiting bool
-	rateLimitConfig    resilience.AdaptiveRateLimitConfig
-	enableCaching      bool
-	cacheConfig        providercache.CacheConfig
-	cacheTelemetry     *provobs.CacheHitTelemetry
-	adaptiveScorer     *router.AdaptiveScorer
+	// State that outlives the transport built for each request.
+	breakers        *router.CircuitBreakers
+	responseCache   *providercache.CachedProvider       // nil when off
+	rateLimitConfig *resilience.AdaptiveRateLimitConfig // nil when off
+	rateLimitersMu  sync.Mutex
+	rateLimiters    map[string]*resilience.AdaptiveRateLimitProvider // by provider
+	cacheTelemetry  *provobs.CacheHitTelemetry
+	adaptiveScorer  *router.AdaptiveScorer
 }
 
 // New constructs a host-facing Relay engine.
@@ -114,13 +117,19 @@ func New(opts Options) (*Engine, error) {
 	engine := &Engine{
 		secretStore: store, defaultSecretStore: usesDefaultStore,
 		catalogPath: catalogPath, providerConfigPath: providerPath, remoteCatalogURL: remoteCatalogURL,
-		customGateways:     customGateways,
-		enableRateLimiting: opts.EnableRateLimiting,
-		rateLimitConfig:    opts.RateLimitConfig,
-		enableCaching:      opts.EnableCaching,
-		cacheConfig:        opts.CacheConfig,
-		cacheTelemetry:     provobs.NewCacheHitTelemetry(),
-		adaptiveScorer:     newAdaptiveScorerForEngine(opts.AdaptiveRouting),
+		customGateways: customGateways,
+		breakers:       router.NewCircuitBreakers(router.DefaultCircuitBreakerConfig()),
+		rateLimiters:   map[string]*resilience.AdaptiveRateLimitProvider{},
+		cacheTelemetry: provobs.NewCacheHitTelemetry(),
+		adaptiveScorer: newAdaptiveScorerForEngine(opts.AdaptiveRouting),
+	}
+	if opts.EnableRateLimiting {
+		engine.rateLimitConfig = &opts.RateLimitConfig
+	}
+	if opts.EnableCaching {
+		cacheConfig := opts.CacheConfig
+		cacheConfig.Enabled = true
+		engine.responseCache = providercache.NewCachedProvider(nil, cacheConfig)
 	}
 	engine.resolveTransport = engine.defaultTransport
 	return engine, nil
@@ -136,11 +145,8 @@ type SelectionRequest struct {
 // requirements before transport construction.
 func (e *Engine) Resolve(ctx context.Context, req SelectionRequest) (Route, error) {
 	ctx = nonNilContext(ctx)
-	selection, err := e.resolveSelection(ctx, req)
-	if err != nil {
-		return Route{}, err
-	}
-	return selection, nil
+	selection, _, err := e.resolveSelection(ctx, req)
+	return selection, err
 }
 
 // Generate performs a blocking generation through Relay's resolved transport.
@@ -149,7 +155,7 @@ func (e *Engine) Generate(ctx context.Context, req GenerateRequest) (*GenerateRe
 	if err := validateGenerateRequest(req); err != nil {
 		return nil, err
 	}
-	route, provider, err := e.resolveProvider(ctx, req)
+	route, provider, err := e.resolveProvider(ctx, req, false)
 	if err != nil {
 		return nil, err
 	}
@@ -183,7 +189,7 @@ func (e *Engine) stream(ctx context.Context, req GenerateRequest) (*Stream, erro
 	if err := validateGenerateRequest(req); err != nil {
 		return nil, err
 	}
-	route, provider, err := e.resolveProvider(ctx, req)
+	route, provider, err := e.resolveProvider(ctx, req, true)
 	if err != nil {
 		return nil, err
 	}
@@ -249,12 +255,12 @@ func modelsFromCatalogEntries(compiled *catalog.CompiledCatalog, requestedProvid
 		if metadataMarksLive && len(entry.LiveMetadata) > 0 {
 			source = "live"
 		}
+		input, output, priceKnown := entryPrice(compiled, requestedProvider, canonicalID, entry)
 		m := Model{
 			ID: entry.ID, CanonicalID: canonicalID, DisplayName: entry.DisplayName, Description: entry.Description,
 			Owner: entry.Owner, ProviderID: owner, GatewayID: gatewayID,
 			ContextWindow: entry.ContextWindow, MaxOutputTokens: entry.MaxOutput,
-			InputPricePer1M: entry.InputPricePer1M, OutputPricePer1M: entry.OutputPricePer1M,
-			PriceKnown:   modelPriceKnown(entry.ID, entry.DisplayName, entry.InputPricePer1M, entry.OutputPricePer1M, entry.ContextWindow),
+			InputPricePer1M: input, OutputPricePer1M: output, PriceKnown: priceKnown,
 			Capabilities: capabilities, Source: source,
 			LiveMetadata: append([]byte(nil), entry.LiveMetadata...),
 		}
@@ -262,18 +268,6 @@ func modelsFromCatalogEntries(compiled *catalog.CompiledCatalog, requestedProvid
 		out = append(out, m)
 	}
 	return out
-}
-
-func modelPriceKnown(id, displayName string, input, output float64, contextWindow int) bool {
-	if input > 0 || output > 0 {
-		return true
-	}
-	text := strings.ToLower(strings.TrimSpace(id) + " " + strings.TrimSpace(displayName))
-	if strings.Contains(text, ":free") || strings.Contains(text, "/free") ||
-		strings.HasSuffix(text, "-free") || strings.Contains(text, " free") {
-		return true
-	}
-	return contextWindow > 0
 }
 
 func offeringForProvider(compiled *catalog.CompiledCatalog, providerID, canonicalID, nativeID string) catalog.ModelOffering {
@@ -289,9 +283,12 @@ func offeringForProvider(compiled *catalog.CompiledCatalog, providerID, canonica
 	return firstOffering(compiled.OfferingsByCanonicalModel[canonicalID])
 }
 
-func (e *Engine) resolveProvider(ctx context.Context, req GenerateRequest) (Route, core.Provider, error) {
-	route, err := e.resolveSelection(ctx, SelectionRequest{Requirements: req.Requirements, Preference: req.Preference})
+func (e *Engine) resolveProvider(ctx context.Context, req GenerateRequest, stream bool) (Route, core.Provider, error) {
+	route, _, err := e.resolveSelection(ctx, SelectionRequest{Requirements: req.Requirements, Preference: req.Preference})
 	if err != nil {
+		return Route{}, nil, err
+	}
+	if err := e.checkMaximumCost(ctx, route, req, stream); err != nil {
 		return Route{}, nil, err
 	}
 	provider, err := e.resolveTransport(ctx, route)
@@ -313,48 +310,76 @@ func (e *Engine) resolveProvider(ctx context.Context, req GenerateRequest) (Rout
 }
 
 func (e *Engine) defaultTransport(ctx context.Context, route Route) (core.Provider, error) {
-	if transportProvider, ok, err := e.customGatewayTransport(ctx, route); ok {
-		return transportProvider, err
+	transport, custom, err := e.customGatewayTransport(ctx, route)
+	if !custom {
+		var deployments *router.DeploymentRouter
+		deployments, _, err = e.deploymentRouter(ctx, route)
+		transport = deployments
 	}
-	compiled, cfg, err := e.loadRuntimeState(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if e.isPrivateProvider(route.Provider) {
-		if err := keepOnlyProvider(cfg, compiled, route.Provider); err != nil {
+	if e.rateLimitConfig != nil {
+		if transport, err = e.rateLimited(route.Provider, transport); err != nil {
 			return nil, err
 		}
 	}
-	var transportProvider core.Provider
-	if e.adaptiveScorer != nil {
-		transportProvider, err = setup.DeploymentProviderFromStateWithOptions(cfg, compiled, setup.WithAdaptiveScorer(e.adaptiveScorer))
-	} else {
-		transportProvider, err = setup.DeploymentProviderFromState(cfg, compiled)
+	// The cache is outermost: an answer from it uses up no rate limit.
+	if e.responseCache != nil {
+		transport = e.responseCache.Wrap(transport)
 	}
-	if err != nil {
-		return nil, err
-	}
-	// Wrap with opt-in middleware: rate limiting first (outermost), then cache.
-	if e.enableRateLimiting {
-		rlProvider, rlErr := resilience.NewAdaptiveRateLimitProvider(transportProvider, e.rateLimitConfig)
-		if rlErr == nil {
-			transportProvider = rlProvider
-		}
-		// On error, proceed without rate limiting rather than failing the request.
-	}
-	if e.enableCaching {
-		transportProvider = providercache.NewCachedProvider(transportProvider, e.cacheConfig)
-	}
-	return transportProvider, nil
+	return transport, nil
 }
 
-func (e *Engine) resolveSelection(ctx context.Context, req SelectionRequest) (Route, error) {
+// deploymentRouter builds the router that serves route, with the catalog it
+// was built from.
+func (e *Engine) deploymentRouter(ctx context.Context, route Route) (*router.DeploymentRouter, *catalog.CompiledCatalog, error) {
+	compiled, cfg, err := e.loadRuntimeState(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if e.isPrivateProvider(route.Provider) {
+		if err := keepOnlyProvider(cfg, compiled, route.Provider); err != nil {
+			return nil, nil, err
+		}
+	}
+	options := []setup.DeploymentOption{setup.WithCircuitBreakers(e.breakers), setup.WithProvider(NormalizeProviderID(route.Provider))}
+	if e.adaptiveScorer != nil {
+		options = append(options, setup.WithAdaptiveScorer(e.adaptiveScorer))
+	}
+	deployments, err := setup.DeploymentRouterFromState(cfg, compiled, options...)
+	return deployments, compiled, err
+}
+
+// rateLimited applies the limits of providerID, which every request to it
+// shares, to transport.
+func (e *Engine) rateLimited(providerID string, transport core.Provider) (core.Provider, error) {
+	id := NormalizeProviderID(providerID)
+	e.rateLimitersMu.Lock()
+	defer e.rateLimitersMu.Unlock()
+	limiter, ok := e.rateLimiters[id]
+	if !ok {
+		var err error
+		if limiter, err = resilience.NewAdaptiveRateLimitProvider(transport, *e.rateLimitConfig); err != nil {
+			return nil, err
+		}
+		e.rateLimiters[id] = limiter
+	}
+	return limiter.Wrap(transport), nil
+}
+
+// resolveSelection picks the provider and model for a request, and says why.
+func (e *Engine) resolveSelection(ctx context.Context, req SelectionRequest) (Route, RouteReason, error) {
+	reason := ReasonSaved
+	if req.Preference.PreferredProvider != "" || req.Preference.PreferredModelID != "" {
+		reason = ReasonRequested
+	}
 	if route, ok, err := e.resolveCustomSelection(req); ok {
-		return route, err
+		return route, reason, err
 	}
 	compiled, cfg, err := e.loadRuntimeState(ctx)
 	if err != nil {
-		return Route{}, err
+		return Route{}, "", err
 	}
 	selection := Route{
 		Provider:          strings.TrimSpace(req.Preference.PreferredProvider),
@@ -377,50 +402,61 @@ func (e *Engine) resolveSelection(ctx context.Context, req SelectionRequest) (Ro
 	// saved private one that doesn't.
 	if req.Preference.PreferredProvider == "" && req.Preference.PreferredModelID != "" && e.isPrivateProvider(selection.Provider) {
 		if provider := providerOffering(compiled, selection.Model, selection.Provider); provider != "" {
+			if provider != selection.Provider {
+				reason = ReasonModelElsewhere
+			}
 			selection.Provider = provider
 		}
 	}
 	if strings.TrimSpace(selection.Model) != "" {
 		err := validateRequirementsFromCatalog(compiled, selection.Model, req.Requirements)
 		if err == nil {
-			return selection, nil
+			return selection, reason, nil
 		}
 		// A user-selected exact model is a hard constraint unless fallback was
 		// explicitly permitted. Persisted/default selections may be replaced by
 		// a capability-compatible route.
 		if req.Preference.PreferredModelID != "" && !req.Preference.AllowFallback {
-			return Route{}, err
+			return Route{}, "", err
 		}
 		// A private provider's requests stay with it, on another of its
 		// models if one fits.
 		if e.isPrivateProvider(selection.Provider) {
 			own := req
 			own.Preference.PreferredProvider = selection.Provider
-			modelID, _ := selectCompatibleModel(compiled, own)
+			modelID, _ := selectCompatibleModel(compiled, own, cfg.Deployments)
 			if modelID == "" {
-				return Route{}, err
+				return Route{}, "", err
 			}
 			selection.Model = modelID
-			return selection, nil
+			return selection, ReasonCapabilities, nil
 		}
 	}
-	modelID, providerID := selectCompatibleModel(compiled, req)
+	modelID, providerID := selectCompatibleModel(compiled, req, cfg.Deployments)
 	if modelID == "" {
-		return Route{}, &Error{Code: ErrorCapabilityMismatch, Operation: "resolve", Message: "relay engine: no catalog model satisfies the requested capabilities"}
+		return Route{}, "", &Error{Code: ErrorCapabilityMismatch, Operation: "resolve", Message: "relay engine: no model of a configured provider satisfies the requested capabilities"}
 	}
 	selection.Model = modelID
 	selection.Provider = providerID
-	return selection, nil
+	return selection, ReasonCapabilities, nil
 }
 
 type modelCandidate struct {
 	model    catalog.Model
-	offering catalog.ModelOffering
 	provider string
 	cost     float64
+	// priced is false when the price is unknown; cost is then meaningless.
+	priced bool
 }
 
-func selectCompatibleModel(compiled *catalog.CompiledCatalog, req SelectionRequest) (string, string) {
+func (c *modelCandidate) price(compiled *catalog.CompiledCatalog, offering catalog.ModelOffering) {
+	input, output, known := offeringPrice(compiled, offering)
+	c.cost, c.priced = input+output, known
+}
+
+// selectCompatibleModel returns the best model for req and its provider, among
+// the models of configured deployments; of any deployment when none is.
+func selectCompatibleModel(compiled *catalog.CompiledCatalog, req SelectionRequest, configured map[string]config.DeploymentConfig) (string, string) {
 	if compiled == nil {
 		return "", ""
 	}
@@ -433,16 +469,33 @@ func selectCompatibleModel(compiled *catalog.CompiledCatalog, req SelectionReque
 		if !offeringSupports(compiled, id, req.Requirements) {
 			continue
 		}
-		provider := catalog.CanonicalProviderID(catalog.GatewayForModel(compiled, id))
-		if provider == "" {
-			provider = catalog.CanonicalProviderID(model.ProviderID)
-		}
-		if preferredProvider != "" && provider != preferredProvider {
+		candidate := modelCandidate{model: model}
+		offerings := compiled.OfferingsByCanonicalModel[id]
+		if len(configured) == 0 {
+			provider := catalog.CanonicalProviderID(catalog.GatewayForModel(compiled, id))
+			if provider == "" {
+				provider = catalog.CanonicalProviderID(model.ProviderID)
+			}
+			if preferredProvider != "" && provider != preferredProvider {
+				continue
+			}
+			candidate.provider = provider
+			candidate.price(compiled, firstOffering(offerings))
+			candidates = append(candidates, candidate)
 			continue
 		}
-		offering := firstOffering(compiled.OfferingsByCanonicalModel[id])
-		cost := offering.Pricing.RatesPer1M["input_tokens"] + offering.Pricing.RatesPer1M["output_tokens"]
-		candidates = append(candidates, modelCandidate{model: model, offering: offering, provider: provider, cost: cost})
+		for _, offering := range offerings {
+			provider := catalog.CanonicalProviderID(compiled.DeploymentsByID[offering.DeploymentID].ProviderID)
+			if _, ready := configured[offering.DeploymentID]; !ready || preferredProvider != "" && provider != preferredProvider {
+				continue
+			}
+			if !capabilitiesSatisfy(offering.Capabilities, req.Requirements) {
+				continue
+			}
+			candidate.provider = provider
+			candidate.price(compiled, offering)
+			candidates = append(candidates, candidate)
+		}
 	}
 	if len(candidates) == 0 {
 		return "", ""
@@ -451,6 +504,9 @@ func selectCompatibleModel(compiled *catalog.CompiledCatalog, req SelectionReque
 		a, b := candidates[i], candidates[j]
 		switch req.Preference.Intent {
 		case llm.IntentEconomical:
+			if a.priced != b.priced {
+				return a.priced
+			}
 			if a.cost != b.cost {
 				return a.cost < b.cost
 			}
@@ -470,7 +526,10 @@ func selectCompatibleModel(compiled *catalog.CompiledCatalog, req SelectionReque
 				return a.model.MaxOutput < b.model.MaxOutput
 			}
 		}
-		return a.model.ID < b.model.ID
+		if a.model.ID != b.model.ID {
+			return a.model.ID < b.model.ID
+		}
+		return a.provider < b.provider
 	})
 	return candidates[0].model.ID, candidates[0].provider
 }
@@ -528,22 +587,19 @@ func offeringSupports(compiled *catalog.CompiledCatalog, modelID string, req Req
 		return !req.Tools && !req.Vision && !req.StructuredJSON && !req.Reasoning
 	}
 	for _, offering := range offerings {
-		caps := offering.Capabilities
-		if req.Tools && caps.FunctionCalling != catalog.CapabilitySupported {
-			continue
+		if capabilitiesSatisfy(offering.Capabilities, req) {
+			return true
 		}
-		if req.Vision && caps.ImageInput != catalog.CapabilitySupported {
-			continue
-		}
-		if req.StructuredJSON && caps.StructuredOutput != catalog.CapabilitySupported {
-			continue
-		}
-		if req.Reasoning && caps.ExplicitThinkingBudget != catalog.CapabilitySupported && caps.AdaptiveThinking != catalog.CapabilitySupported && caps.Effort != catalog.CapabilitySupported {
-			continue
-		}
-		return true
 	}
 	return false
+}
+
+func capabilitiesSatisfy(caps catalog.CapabilitySet, req Requirements) bool {
+	supported := catalog.CapabilitySupported
+	return (!req.Tools || caps.FunctionCalling == supported) &&
+		(!req.Vision || caps.ImageInput == supported) &&
+		(!req.StructuredJSON || caps.StructuredOutput == supported) &&
+		(!req.Reasoning || caps.ExplicitThinkingBudget == supported || caps.AdaptiveThinking == supported || caps.Effort == supported)
 }
 
 func requestContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {

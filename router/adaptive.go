@@ -66,6 +66,9 @@ type AdaptiveCandidate struct {
 	InputCostPer1M    float64
 	OutputCostPer1M   float64
 	CacheReadCostPer1 float64
+	// Free marks a candidate that costs nothing. Without it, zero rates mean
+	// the price is unknown.
+	Free bool
 }
 
 // AdaptiveCandidateStats is a concurrency-safe snapshot of live adaptive telemetry
@@ -212,8 +215,9 @@ func (s *AdaptiveScorer) RecordFailure(id string) {
 }
 
 // Rank returns candidates ordered from best (lowest composite penalty score) to worst.
-// Cold-start candidates without enough samples receive neutral median baselines so
-// they are fairly evaluated without artificially winning or starving.
+// Cold-start candidates without enough samples, and ones whose price is unknown,
+// receive neutral median baselines so they are fairly evaluated without
+// artificially winning or starving.
 func (s *AdaptiveScorer) Rank(candidates []AdaptiveCandidate) []AdaptiveCandidate {
 	if len(candidates) <= 1 {
 		return append([]AdaptiveCandidate(nil), candidates...)
@@ -230,19 +234,20 @@ func (s *AdaptiveScorer) Rank(candidates []AdaptiveCandidate) []AdaptiveCandidat
 		score      float64
 		latencyMs  float64
 		costPer1M  float64
+		hasCost    bool
 		errorRate  float64
 		cacheHit   float64
 		hasLatency bool
 	}
 
 	scored := make([]scoredCandidate, len(candidates))
-	var knownLatencies []float64
+	var knownLatencies, knownCosts []float64
 	var maxLatency, maxCost float64
 
 	for i, c := range candidates {
 		sc := scoredCandidate{cand: c}
 		baseCost := baselineCostPer1M(c)
-		sc.costPer1M = baseCost
+		sc.costPer1M, sc.hasCost = baseCost, c.Free || baseCost > 0
 		if e := s.entries[c.ID]; e != nil && e.requests >= int64(s.cfg.MinSamples) {
 			if e.hasTTFT {
 				sc.latencyMs = e.ewmaTTFTms
@@ -255,21 +260,25 @@ func (s *AdaptiveScorer) Rank(candidates []AdaptiveCandidate) []AdaptiveCandidat
 				knownLatencies = append(knownLatencies, sc.latencyMs)
 			}
 			if e.hasRealizedCost && e.realizedCostPerM > 0 {
-				sc.costPer1M = e.realizedCostPerM
+				sc.costPer1M, sc.hasCost = e.realizedCostPerM, true
 			}
 			sc.errorRate = e.ewmaErrorRate
 			if e.hasCacheHit {
 				sc.cacheHit = e.ewmaCacheHitRate
 			}
 		}
-		if sc.costPer1M > maxCost {
-			maxCost = sc.costPer1M
+		if sc.hasCost {
+			knownCosts = append(knownCosts, sc.costPer1M)
 		}
 		scored[i] = sc
 	}
 
-	baselineLatency := medianFloat64(knownLatencies)
+	baselineLatency, baselineCost := medianFloat64(knownLatencies), medianFloat64(knownCosts)
 	for i := range scored {
+		if !scored[i].hasCost {
+			scored[i].costPer1M = baselineCost
+		}
+		maxCost = max(maxCost, scored[i].costPer1M)
 		if !scored[i].hasLatency {
 			scored[i].latencyMs = baselineLatency
 		}

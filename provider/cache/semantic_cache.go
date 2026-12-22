@@ -54,7 +54,11 @@ type cachedResponse struct {
 // CachedProvider is safe for concurrent use.
 type CachedProvider struct {
 	inner Provider
+	*responseStore
+}
 
+// responseStore is the cache itself, which several CachedProviders may share.
+type responseStore struct {
 	mu      sync.RWMutex
 	cache   map[string]*cachedResponse
 	maxAge  time.Duration
@@ -81,14 +85,18 @@ func NewCachedProvider(inner Provider, cfg CacheConfig) *CachedProvider {
 	if cfg.TemperatureThreshold <= 0 {
 		cfg.TemperatureThreshold = 0.5
 	}
-	return &CachedProvider{
-		inner:   inner,
+	return &CachedProvider{inner: inner, responseStore: &responseStore{
 		cache:   make(map[string]*cachedResponse, cfg.MaxSize),
 		maxAge:  cfg.MaxAge,
 		maxSize: cfg.MaxSize,
 		enabled: cfg.Enabled,
 		tempMax: cfg.TemperatureThreshold,
-	}
+	}}
+}
+
+// Wrap returns a CachedProvider for inner that shares cp's cache.
+func (cp *CachedProvider) Wrap(inner Provider) *CachedProvider {
+	return &CachedProvider{inner: inner, responseStore: cp.responseStore}
 }
 
 // Name returns the inner provider's name.

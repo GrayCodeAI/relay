@@ -113,10 +113,9 @@ func snapshotFromCompiled(compiled *catalog.CompiledCatalog) CatalogSnapshot {
 	for _, id := range ids {
 		model := compiled.ModelsByID[id]
 		offering := firstOffering(compiled.OfferingsByCanonicalModel[id])
-		inputPrice, outputPrice := 0.0, 0.0
-		if offering.Pricing.RatesPer1M != nil {
-			inputPrice = offering.Pricing.RatesPer1M["input_tokens"]
-			outputPrice = offering.Pricing.RatesPer1M["output_tokens"]
+		inputPrice, outputPrice, priceKnown := offeringPrice(compiled, offering)
+		if !priceKnown {
+			priceKnown = namedFree(id, model.Name)
 		}
 		m := Model{
 			ID: id, CanonicalID: id, DisplayName: catalog.DisplayModelLabel(id, model.Name),
@@ -125,7 +124,7 @@ func snapshotFromCompiled(compiled *catalog.CompiledCatalog) CatalogSnapshot {
 			GatewayID:     NormalizeProviderID(catalog.GatewayForModel(compiled, id)),
 			ContextWindow: model.ContextWindow, MaxOutputTokens: model.MaxOutput,
 			InputPricePer1M: inputPrice, OutputPricePer1M: outputPrice,
-			PriceKnown:   modelPriceKnown(id, model.Name, inputPrice, outputPrice, model.ContextWindow),
+			PriceKnown:   priceKnown,
 			Capabilities: capabilityNames(offering.Capabilities), Source: "catalog",
 			LiveMetadata: append([]byte(nil), offering.LiveMetadata...),
 		}
