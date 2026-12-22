@@ -173,7 +173,7 @@ func (r *ProviderRegistry) DeploymentEnvFallbacks() map[string][]EnvFallback {
 			}
 		}
 		if s.ProviderID == "ollama" {
-			fb = append(fb, EnvFallback{Field: "api_key", Env: []string{"OLLAMA_API_KEY", "OPENAI_API_KEY"}})
+			fb = append(fb, EnvFallback{Field: "api_key", Env: []string{"OLLAMA_API_KEY"}})
 		}
 		out[s.DeploymentID] = fb
 	}

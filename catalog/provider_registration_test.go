@@ -211,7 +211,7 @@ func TestCredentialStatusForProvider_LegacyCatalog(t *testing.T) {
 	if got := CredentialStatusForProvider(compiled, "anthropic"); got != "required" {
 		t.Errorf("anthropic status = %q, want required", got)
 	}
-	// ollama has api_key env fallbacks (OLLAMA_API_KEY, OPENAI_API_KEY) so status is "required"
+	// ollama has an api_key env fallback (OLLAMA_API_KEY) so status is "required"
 	if got := CredentialStatusForProvider(compiled, "ollama"); got != "required" {
 		t.Errorf("ollama status = %q, want required", got)
 	}

@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/GrayCodeAI/relay/catalog/registry"
@@ -22,7 +23,7 @@ var extraDeploymentEnvFallbacks = map[string][]EnvFallback{
 		{Field: "token", Env: []string{"VERTEX_ACCESS_TOKEN", "GOOGLE_OAUTH_ACCESS_TOKEN"}},
 	},
 	"openai-azure": {
-		{Field: "api_key", Env: []string{"AZURE_OPENAI_API_KEY", "OPENAI_API_KEY"}},
+		{Field: "api_key", Env: []string{"AZURE_OPENAI_API_KEY"}},
 		{Field: "endpoint", Env: []string{"AZURE_OPENAI_ENDPOINT"}},
 		{Field: "api_version", Env: []string{"AZURE_OPENAI_API_VERSION"}},
 	},
@@ -84,20 +85,43 @@ var DefaultDeploymentEnvFallbacks = func() map[string][]EnvFallback {
 }()
 
 // EnsureDeploymentEnvFallbacks fills missing env_fallbacks from the embedded seed.
-// Published catalogs with env_fallbacks set are left unchanged.
+// Published catalogs with env_fallbacks set are left unchanged, except that a
+// deployment never falls back to another provider's key: model lists saved by
+// older versions sent the OpenAI key to Ollama and Azure addresses.
 func EnsureDeploymentEnvFallbacks(c *Catalog) {
 	if c == nil || c.Deployments == nil {
 		return
 	}
 	for id, dep := range c.Deployments {
-		if len(dep.EnvFallbacks) > 0 {
+		if len(dep.EnvFallbacks) == 0 {
+			if fb, ok := DefaultDeploymentEnvFallbacks[id]; ok {
+				dep.EnvFallbacks = fb
+				c.Deployments[id] = dep
+			}
 			continue
 		}
-		if fb, ok := DefaultDeploymentEnvFallbacks[id]; ok {
-			dep.EnvFallbacks = fb
+		if own, found := withoutForeignKeys(id, dep.EnvFallbacks); found {
+			dep.EnvFallbacks = own
 			c.Deployments[id] = dep
 		}
 	}
+}
+
+// withoutForeignKeys drops the variables that hold the key of a provider other
+// than the deployment's, and reports whether there were any.
+func withoutForeignKeys(deploymentID string, fallbacks []EnvFallback) ([]EnvFallback, bool) {
+	found := false
+	own := slices.Clone(fallbacks)
+	for i := range own {
+		own[i].Env = slices.DeleteFunc(slices.Clone(own[i].Env), func(env string) bool {
+			owner, ok := registry.SpecByEnvVar(env)
+			foreign := ok && owner.RequiresKey && owner.DeploymentID != deploymentID &&
+				!slices.Contains(EnvVarsForDeployment(deploymentID), env)
+			found = found || foreign
+			return foreign
+		})
+	}
+	return own, found
 }
 
 // DiscoveryEnvKeysFromCatalog returns env var names needed for catalog discovery
