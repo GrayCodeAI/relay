@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/GrayCodeAI/relay/internal/buildversion"
+	"github.com/GrayCodeAI/relay/internal/probehttp"
 )
 
 // DefaultTimeout is the default end-to-end HTTP timeout for provider clients.
@@ -66,7 +67,8 @@ func CloseIdleConnections() {
 // constructing raw *http.Client literals.
 func NewPooledHTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{
-		Timeout:   timeout,
-		Transport: defaultTransport(),
+		Timeout:       timeout,
+		Transport:     defaultTransport(),
+		CheckRedirect: probehttp.DropKeysOnRedirect,
 	}
 }
