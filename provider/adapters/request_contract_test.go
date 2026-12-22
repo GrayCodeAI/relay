@@ -105,3 +105,26 @@ func TestEveryFormatAnswersAnInterruptedToolCall(t *testing.T) {
 		}
 	}
 }
+
+// Hosts attach a picture a tool returned to the message that carries its
+// result. OpenAI rejects anything between the results of one turn, so the
+// picture has to follow the last of them.
+func TestEveryFormatSendsPicturesReturnedByTools(t *testing.T) {
+	messages := []core.RelayMessage{
+		{Role: "user", Content: "question"},
+		{Role: "assistant", ToolUse: []core.ToolCall{
+			{ID: "call-1", Name: "screenshot", Arguments: map[string]any{"page": 1}},
+			{ID: "call-2", Name: "list", Arguments: map[string]any{"dir": "."}},
+		}},
+		{Role: "user", ToolResults: []core.ToolResult{{ToolUseID: "call-1", Content: "first result"}}, Images: []string{"data:image/png;base64,UElDVFVSRQ=="}},
+		{Role: "user", ToolResults: []core.ToolResult{{ToolUseID: "call-2", Content: "second result"}}},
+	}
+	for format, body := range requestBodies(t, messages, core.ChatOptions{}) {
+		picture := strings.Index(body, "UElDVFVSRQ==")
+		if picture < 0 {
+			t.Errorf("%s dropped the picture: %s", format, body)
+		} else if picture < strings.Index(body, "second result") {
+			t.Errorf("%s put the picture between the results: %s", format, body)
+		}
+	}
+}

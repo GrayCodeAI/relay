@@ -4,6 +4,10 @@ package core
 // (assistant messages with tool calls that lack matching tool_result blocks)
 // and injects synthetic error results to prevent 400 errors from providers.
 // This is critical for session resume and compaction scenarios.
+//
+// Pictures attached to a tool result move to a user message after the last
+// result of the turn: adapters send results on their own, and OpenAI accepts
+// nothing between them.
 func SanitizeMessages(messages []RelayMessage) []RelayMessage {
 	if len(messages) == 0 {
 		return messages
@@ -22,8 +26,14 @@ func SanitizeMessages(messages []RelayMessage) []RelayMessage {
 	}
 
 	// Find orphaned tool_use IDs and inject synthetic results
-	var result []RelayMessage
+	var result, attachments []RelayMessage
 	for _, msg := range messages {
+		if len(msg.ToolResults) == 0 {
+			result, attachments = append(result, attachments...), nil
+		} else if len(msg.Images) > 0 || len(msg.ContentParts) > 0 {
+			attachments = append(attachments, RelayMessage{Role: "user", Images: msg.Images, ContentParts: msg.ContentParts})
+			msg.Images, msg.ContentParts = nil, nil
+		}
 		result = append(result, msg)
 
 		if msg.Role == "assistant" && len(msg.ToolUse) > 0 {
@@ -44,5 +54,5 @@ func SanitizeMessages(messages []RelayMessage) []RelayMessage {
 		}
 	}
 
-	return result
+	return append(result, attachments...)
 }
