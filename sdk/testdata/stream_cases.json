@@ -1,0 +1,159 @@
+[
+  {
+    "name": "complete answer",
+    "body": "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"he\"},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"llo\"},\"finish_reason\":null}]}\n\ndata: {\"model\":\"served\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+    "text": "hello",
+    "finish": "stop",
+    "model": "served",
+    "usage": {}
+  },
+  {
+    "name": "unicode, comments and CRLF framing",
+    "body": ": keep-alive\r\n\r\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"héé\"},\"finish_reason\":null}]}\r\n\r\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"🦜世\"},\"finish_reason\":null}]}\r\n\r\ndata: {\"model\":\"served\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\r\n\r\ndata: [DONE]\r\n\r\n",
+    "text": "héé🦜世",
+    "finish": "stop",
+    "model": "served",
+    "usage": {}
+  },
+  {
+    "name": "usage in the last chunk",
+    "body": "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"x\"},\"finish_reason\":null}]}\n\ndata: {\"model\":\"served\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"length\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":2,\"total_tokens\":9}}\n\ndata: [DONE]\n\n",
+    "text": "x",
+    "finish": "length",
+    "model": "served",
+    "usage": {
+      "prompt_tokens": 7,
+      "completion_tokens": 2,
+      "total_tokens": 9
+    }
+  },
+  {
+    "name": "interleaved tool calls",
+    "body": "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\",\"type\":\"function\",\"function\":{\"name\":\"read\",\"arguments\":\"\"}}]},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":1,\"id\":\"b\",\"type\":\"function\",\"function\":{\"name\":\"grep\",\"arguments\":\"{\\\"q\\\"\"}}]},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"p\\\":1}\"}}]},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":1,\"function\":{\"arguments\":\":2}\"}}]},\"finish_reason\":null}]}\n\ndata: {\"model\":\"served\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n",
+    "text": "",
+    "finish": "tool_calls",
+    "model": "served",
+    "usage": {},
+    "tool_calls": [
+      {
+        "id": "a",
+        "type": "function",
+        "function": {
+          "name": "read",
+          "arguments": "{\"p\":1}"
+        }
+      },
+      {
+        "id": "b",
+        "type": "function",
+        "function": {
+          "name": "grep",
+          "arguments": "{\"q\":2}"
+        }
+      }
+    ]
+  },
+  {
+    "name": "error after partial output",
+    "body": "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"chunk\"},\"finish_reason\":null}]}\n\nevent: error\ndata: {\"error\":{\"message\":\"simulated gateway failure\",\"type\":\"api_error\",\"code\":\"provider_unavailable\"}}\n\n",
+    "text": "chunk",
+    "error": {
+      "kind": "stream",
+      "message": "simulated gateway failure",
+      "code": "provider_unavailable"
+    }
+  },
+  {
+    "name": "error from a gateway up to 1.2.0",
+    "body": "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"chunk\"},\"finish_reason\":null}]}\n\ndata: {\"model\":\"served\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\nevent: error\ndata: {\"error\":\"simulated gateway failure\"}\n\n",
+    "text": "chunk",
+    "error": {
+      "kind": "stream",
+      "message": "simulated gateway failure",
+      "code": ""
+    }
+  },
+  {
+    "name": "error before the first token",
+    "body": "event: error\ndata: {\"error\":{\"message\":\"early\",\"type\":\"api_error\"}}\n\n",
+    "text": "",
+    "error": {
+      "kind": "stream",
+      "message": "early",
+      "code": ""
+    }
+  },
+  {
+    "name": "error without an event name",
+    "body": "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"},\"finish_reason\":null}]}\n\ndata: {\"error\":{\"message\":\"bare\",\"code\":\"x\"}}\n\ndata: [DONE]\n\n",
+    "text": "a",
+    "error": {
+      "kind": "stream",
+      "message": "bare",
+      "code": "x"
+    }
+  },
+  {
+    "name": "malformed event",
+    "body": "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"},\"finish_reason\":null}]}\n\ndata: {oops\n\ndata: [DONE]\n\n",
+    "text": "a",
+    "error": {
+      "kind": "stream",
+      "message": "malformed",
+      "code": ""
+    }
+  },
+  {
+    "name": "premature end",
+    "body": "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"},\"finish_reason\":null}]}\n\n",
+    "text": "a",
+    "error": {
+      "kind": "stream",
+      "message": "closed before",
+      "code": ""
+    }
+  },
+  {
+    "name": "finish_reason without [DONE]",
+    "body": "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"},\"finish_reason\":null}]}\n\ndata: {\"model\":\"served\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+    "text": "a",
+    "error": {
+      "kind": "stream",
+      "message": "closed before",
+      "code": ""
+    }
+  },
+  {
+    "name": "unauthorized",
+    "status": 401,
+    "body": "{\"error\": {\"message\": \"missing or invalid API key\", \"type\": \"authentication_error\", \"code\": \"invalid_api_key\"}}",
+    "text": "",
+    "error": {
+      "kind": "http",
+      "message": "invalid API key",
+      "code": "invalid_api_key"
+    }
+  },
+  {
+    "name": "rate limited",
+    "status": 429,
+    "body": "{\"error\": {\"message\": \"slow down\", \"type\": \"rate_limit_error\", \"code\": \"rate_limit_exceeded\"}}",
+    "text": "",
+    "error": {
+      "kind": "http",
+      "message": "slow down",
+      "code": "rate_limit_exceeded"
+    }
+  },
+  {
+    "name": "error page from a proxy",
+    "status": 502,
+    "body": "<h1>Bad gateway</h1>",
+    "text": "",
+    "error": {
+      "kind": "http",
+      "message": "Bad gateway",
+      "code": ""
+    }
+  }
+]

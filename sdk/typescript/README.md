@@ -19,4 +19,22 @@ for await (const delta of relay.chatStream("gpt-4o", [{ role: "user", content: "
 }
 ```
 
+The loop ends normally only when the answer is complete. A stream that fails
+part-way throws `RelayStreamError`; its `partial` holds the text so far.
+Leaving the loop, or aborting `opts.signal`, cancels the request.
+
+`chatStreamEvents` yields typed events, ending with the assembled answer:
+
+```ts
+for await (const event of relay.chatStreamEvents("gpt-4o", messages, { tools })) {
+  if (event.type === "text") process.stdout.write(event.text);
+  else if (event.type === "done") console.log(event.response.toolCalls, event.response.usage);
+}
+```
+
+For a gateway with a key, pass `new Relay(url, { apiKey })`. `timeout`
+(milliseconds) bounds connecting and every wait for data. Failures throw
+`RelayError` (`status`, `type`, `code`), or `RelayConnectionError` when the
+gateway cannot be reached.
+
 Node 20+ only; no runtime dependencies (uses global `fetch`).
