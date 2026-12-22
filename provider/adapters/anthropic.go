@@ -286,13 +286,15 @@ func ParseAnthropicResponse(ar anthropicResponse, requestID, orgID string) *core
 			toolCalls = append(toolCalls, core.ToolCall{ID: block.ID, Name: block.Name, Arguments: args})
 		}
 	}
+	// input_tokens leaves out cached input; PromptTokens includes it.
+	prompt := ar.Usage.InputTokens + ar.Usage.CacheCreationInputTokens + ar.Usage.CacheReadInputTokens
 	return &core.RelayResponse{
 		Content: content, Thinking: thinkingContent, FinishReason: ar.StopReason, ToolCalls: toolCalls,
 		RequestID: requestID, OrganizationID: orgID,
 		Usage: &core.RelayUsage{
-			PromptTokens:        ar.Usage.InputTokens,
+			PromptTokens:        prompt,
 			CompletionTokens:    ar.Usage.OutputTokens,
-			TotalTokens:         ar.Usage.InputTokens + ar.Usage.OutputTokens,
+			TotalTokens:         prompt + ar.Usage.OutputTokens,
 			CacheCreationTokens: ar.Usage.CacheCreationInputTokens,
 			CacheReadTokens:     ar.Usage.CacheReadInputTokens,
 			ThinkingTokens:      ar.Usage.OutputTokensDetails.ThinkingTokens,

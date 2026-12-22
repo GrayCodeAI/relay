@@ -737,13 +737,14 @@ func ProcessAnthropicStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEve
 					if err := json.Unmarshal([]byte(data), &ms); err != nil {
 						logger.Warn("stream: failed to parse anthropic message_start", "error", err)
 					}
-					// A fully cached prompt reports zero input tokens and only
-					// cache reads; it still has usage to account for.
-					if u := ms.Message.Usage; u.InputTokens > 0 || u.CacheCreationInputTokens > 0 || u.CacheReadInputTokens > 0 {
+					// input_tokens leaves out cached input (a fully cached
+					// prompt reports zero); PromptTokens includes it.
+					u := ms.Message.Usage
+					if prompt := u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens; prompt > 0 {
 						Emit(ctx, ch, RelayStreamEvent{
 							Type: "usage",
 							Usage: &RelayUsage{
-								PromptTokens:        u.InputTokens,
+								PromptTokens:        prompt,
 								CacheCreationTokens: u.CacheCreationInputTokens,
 								CacheReadTokens:     u.CacheReadInputTokens,
 							},

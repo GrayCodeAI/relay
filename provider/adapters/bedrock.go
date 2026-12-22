@@ -381,8 +381,13 @@ func (c *BedrockClient) modelURL(model string) string {
 
 // anthropicStreamChunk represents a chunk from Bedrock's streaming response.
 type bedrockStreamUsage struct {
-	InputTokens  int `json:"input_tokens,omitempty"`
-	OutputTokens int `json:"output_tokens,omitempty"`
+	InputTokens              int `json:"input_tokens,omitempty"`
+	OutputTokens             int `json:"output_tokens,omitempty"`
+	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
+	CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
+	OutputTokensDetails      struct {
+		ThinkingTokens int `json:"thinking_tokens,omitempty"`
+	} `json:"output_tokens_details"`
 }
 
 type anthropicStreamChunk struct {
@@ -414,11 +419,15 @@ func mergeBedrockUsage(current *core.RelayUsage, update *bedrockStreamUsage) *co
 	if current == nil {
 		current = &core.RelayUsage{}
 	}
-	if update.InputTokens > 0 {
-		current.PromptTokens = update.InputTokens
+	// input_tokens leaves out cached input; PromptTokens includes it.
+	if prompt := update.InputTokens + update.CacheCreationInputTokens + update.CacheReadInputTokens; prompt > 0 {
+		current.PromptTokens = prompt
+		current.CacheCreationTokens = update.CacheCreationInputTokens
+		current.CacheReadTokens = update.CacheReadInputTokens
 	}
 	if update.OutputTokens > 0 {
 		current.CompletionTokens = update.OutputTokens
+		current.ThinkingTokens = update.OutputTokensDetails.ThinkingTokens
 	}
 	current.TotalTokens = current.PromptTokens + current.CompletionTokens
 	return current

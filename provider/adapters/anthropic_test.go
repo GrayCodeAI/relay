@@ -290,7 +290,8 @@ func TestParseAnthropicResponse(t *testing.T) {
 	if resp.OrganizationID != "org_1" {
 		t.Errorf("OrganizationID = %q", resp.OrganizationID)
 	}
-	if resp.Usage.PromptTokens != 10 || resp.Usage.CompletionTokens != 20 {
+	// 10 uncached, 2 written to the cache and 3 read from it.
+	if resp.Usage.PromptTokens != 15 || resp.Usage.CompletionTokens != 20 {
 		t.Errorf("usage tokens: %+v", resp.Usage)
 	}
 	if resp.Usage.ThinkingTokens != 5 {
