@@ -98,7 +98,11 @@ func (k *keyringStore) Get(ctx context.Context, account string) (string, error) 
 }
 
 func (k *keyringStore) Delete(ctx context.Context, account string) error {
-	return keyringDo(ctx, func() error {
+	err := keyringDo(ctx, func() error {
 		return keyring.Delete(ServiceName, account)
 	})
+	if isNotFound(err) {
+		return ErrNotFound
+	}
+	return err
 }
