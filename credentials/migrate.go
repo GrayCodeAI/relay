@@ -25,9 +25,9 @@ func markEnvFileMigrationDone() {
 }
 
 // MigrateEnvFileCredentials imports API keys from plaintext credential files
-// (~/.decoder/env, ~/.decoder/.env) into the OS secret store and removes them. It also
-// checks the pre-rename host config directory (~/.hawk/env, ~/.hawk/.env) so
-// installs created before the rename still migrate.
+// (~/.decoder/env, ~/.decoder/.env) into the OS secret store, and removes the files
+// whose every entry is stored. It also checks the pre-rename host config directory
+// (~/.hawk/env, ~/.hawk/.env) so installs created before the rename still migrate.
 func MigrateEnvFileCredentials(ctx context.Context) (int, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -70,16 +70,15 @@ func migrateEnvFileAt(ctx context.Context, path string) (int, error) {
 			continue
 		}
 		account := AccountForEnv(envKey)
-		if existing, err := cs.Keychain.Get(ctx, account); err == nil && strings.TrimSpace(existing) != "" {
-			migrated++
-			continue
-		}
-		if err := cs.Keychain.Set(ctx, account, secret); err != nil {
-			continue
+		if existing, err := cs.Keychain.Get(ctx, account); err != nil || strings.TrimSpace(existing) == "" {
+			if err := cs.Keychain.Set(ctx, account, secret); err != nil {
+				return migrated, err
+			}
 		}
 		migrated++
 	}
-	if migrated > 0 || len(secrets) > 0 {
+	// The file can hold the only copy of an entry that was not imported.
+	if migrated == len(secrets) {
 		_ = os.Remove(path)
 	}
 	return migrated, nil

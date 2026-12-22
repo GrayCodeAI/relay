@@ -2,6 +2,7 @@ package credentials
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -53,5 +54,37 @@ func TestMigrateEnvFileCredentials(t *testing.T) {
 	got, err := store.Get(ctx, AccountForEnv("ANTHROPIC_API_KEY"))
 	if err != nil || got != "sk-ant-test" {
 		t.Fatalf("keychain read = %q err = %v", got, err)
+	}
+}
+
+func TestAnEnvFileIsKeptWhenAKeyCouldNotBeStored(t *testing.T) {
+	for name, tt := range map[string]struct {
+		line     string
+		keychain error
+	}{
+		"locked keychain": {"ANTHROPIC_API_KEY=synthetic-key-1", errors.New("keychain is locked")},
+		"unknown name":    {"MY_OWN_API_KEY=synthetic-key-1", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if tt.keychain != nil {
+				keyring.MockInitWithError(tt.keychain)
+				t.Cleanup(keyring.MockInit)
+			}
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			path := filepath.Join(home, ".decoder", "env")
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(tt.line+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := MigrateEnvFileCredentials(context.Background()); (err != nil) != (tt.keychain != nil) {
+				t.Errorf("MigrateEnvFileCredentials = %v", err)
+			}
+			if data, _ := os.ReadFile(path); string(data) != tt.line+"\n" {
+				t.Errorf("the only copy of the key is gone; the file now holds %q", data)
+			}
+		})
 	}
 }
