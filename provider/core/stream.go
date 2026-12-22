@@ -3,6 +3,7 @@ package core
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1128,8 +1129,12 @@ func ProcessOpenAIStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEvent,
 
 // NewToolCall builds a call from its wire fields. A call without arguments
 // gets an empty object. Arguments that are not a JSON object are kept under
-// "_raw", so a host can tell a broken call from one without arguments.
+// "_raw", so a host can tell a broken call from one without arguments. A
+// missing id is made up, because the next turn links the result to it.
 func NewToolCall(id, name, arguments string) ToolCall {
+	if id == "" {
+		id = newToolCallID()
+	}
 	args := map[string]interface{}{}
 	if strings.TrimSpace(arguments) != "" {
 		if err := json.Unmarshal([]byte(arguments), &args); err != nil {
@@ -1140,6 +1145,8 @@ func NewToolCall(id, name, arguments string) ToolCall {
 	}
 	return ToolCall{ID: id, Name: name, Arguments: args}
 }
+
+func newToolCallID() string { return "call_" + rand.Text() }
 
 func Emit(ctx context.Context, ch chan<- RelayStreamEvent, evt RelayStreamEvent) {
 	select {

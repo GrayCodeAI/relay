@@ -264,3 +264,24 @@ func TestStreamsReportCachedAndReasoningTokens(t *testing.T) {
 		t.Fatalf("anthropic usage = %+v", usage)
 	}
 }
+
+// The next turn links a tool result to its call by id. Gemini's compatible
+// endpoint sends empty ids and then refuses a result with an empty one.
+func TestCallsWithoutAnIDGetOne(t *testing.T) {
+	seen := map[string]bool{}
+	for range 2 { // two turns of one conversation
+		for _, ev := range collectStream(t, ProcessOpenAIStream,
+			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"","function":{"name":"a","arguments":"{}"}},{"index":1,"function":{"name":"b","arguments":"{}"}}]}}]}`,
+			`{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`) {
+			if ev.Type == "tool_call" {
+				if ev.ToolCall.ID == "" || seen[ev.ToolCall.ID] {
+					t.Errorf("call %s has the id %q", ev.ToolCall.Name, ev.ToolCall.ID)
+				}
+				seen[ev.ToolCall.ID] = true
+			}
+		}
+	}
+	if len(seen) != 4 {
+		t.Fatalf("ids = %v", seen)
+	}
+}
