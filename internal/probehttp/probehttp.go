@@ -7,6 +7,7 @@ package probehttp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -23,7 +24,22 @@ const DefaultRequestTimeout = 15 * time.Second
 // DefaultClient is the shared *http.Client used by probe code in the relay
 // repo. Callers should reuse it instead of http.DefaultClient so the
 // per-request timeout policy stays consistent.
-var DefaultClient = &http.Client{Timeout: DefaultRequestTimeout}
+var DefaultClient = &http.Client{Timeout: DefaultRequestTimeout, CheckRedirect: DropKeysOnRedirect}
+
+// DropKeysOnRedirect is a CheckRedirect policy that removes API keys when a
+// server redirects to another host. Go does that only for the Authorization
+// and Cookie headers.
+func DropKeysOnRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if host, first := req.URL.Hostname(), via[0].URL.Hostname(); host != first && !strings.HasSuffix(host, "."+first) {
+		for _, header := range []string{"X-Api-Key", "Api-Key", "X-Goog-Api-Key"} {
+			req.Header.Del(header)
+		}
+	}
+	return nil
+}
 
 // ProbeError builds a credential-probe error message for a non-2xx response.
 // The wording is part of the public surface that decoder surfaces to users when

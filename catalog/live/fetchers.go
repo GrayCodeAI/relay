@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/GrayCodeAI/relay/catalog/opencodego"
+	"github.com/GrayCodeAI/relay/internal/probehttp"
 )
 
 // maxLiveResponseBytes caps how much of an external provider's HTTP response
@@ -33,7 +34,7 @@ func decodeJSONLimited(r io.Reader, v any) error {
 // fetchers_providers.go; this file holds the registry, shared parsing/pricing
 // helpers, and AWS SigV4 signing helpers.
 
-var httpClient = &http.Client{Timeout: 30 * time.Second}
+var httpClient = &http.Client{Timeout: 30 * time.Second, CheckRedirect: probehttp.DropKeysOnRedirect}
 
 const (
 	DefaultOpenRouterBaseURL = "https://openrouter.ai/api/v1"
