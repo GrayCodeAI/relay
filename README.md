@@ -177,14 +177,38 @@ secret store; the wire never carries them.
 
 ```bash
 go install github.com/GrayCodeAI/relay/cmd/relay@latest
+relay refresh                                 # fetch the model list
+relay login openai                            # asks for the key and saves it in the OS keychain
+relay use openai gpt-4o                       # where requests go by default
+relay doctor                                  # what is still missing, if anything
 relay serve                                   # http://127.0.0.1:8787
 RELAY_API_KEY=... relay serve -addr :8787     # reachable from other machines
 ```
+
+`relay providers`, `relay models` and `relay route [MODEL]` show what is
+configured, what it costs and where a request would go; each takes `-json`.
+On a machine without a keychain, `-env-keys` makes a command, `serve`
+included, also use provider keys from the environment.
 
 Without an API key, `relay serve` accepts only a loopback address. A stream
 that fails ends with an `error` event and never with `[DONE]`, and parameters
 the gateway cannot honor are rejected. The contract is
 [`api/gateway.openapi.yaml`](api/gateway.openapi.yaml).
+
+### Routing You Can Check
+
+A request for a provider goes to that provider first. Another one that serves
+the same model is tried only after a failure it could fix, such as an outage or
+used-up credit, and never for a local or custom provider.
+`Engine.ExplainRoute` (`relay route`) lists the deployments in the order they
+would be tried, their prices, and what was left out and why, without sending
+anything.
+
+A price nobody published is reported as unknown, never as zero.
+`Preference.MaximumCostUSD` refuses a request that could cost more than the
+limit, or whose price is unknown, before it is sent. Circuit breakers, rate
+limits and the response cache last as long as the `Engine`, so keep one
+instead of creating one per request.
 
 ### Load-Balancing Strategies
 

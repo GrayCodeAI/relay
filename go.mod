@@ -11,6 +11,7 @@ require (
 	github.com/zalando/go-keyring v0.2.8
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0
+	golang.org/x/term v0.49.0
 	google.golang.org/grpc v1.85.0
 	modernc.org/sqlite v1.63.0
 )

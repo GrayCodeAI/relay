@@ -37,7 +37,7 @@ func TestServeHonorsItsFlags(t *testing.T) {
 	var stderr lockedBuffer
 	exit := make(chan int, 1)
 	go func() {
-		exit <- run(ctx, []string{"serve", "-addr", "127.0.0.1:0", "-api-key", "synthetic-key", "-state-dir", t.TempDir()}, "", io.Discard, &stderr)
+		exit <- run(ctx, []string{"serve", "-addr", "127.0.0.1:0", "-api-key", "synthetic-key", "-state-dir", t.TempDir()}, "", nil, io.Discard, &stderr)
 	}()
 	listening := regexp.MustCompile(`listening on (127\.0\.0\.1:\d+)`)
 	var base string
@@ -99,15 +99,15 @@ func TestServeRefusesAnOpenNetworkAddress(t *testing.T) {
 
 func TestCommands(t *testing.T) {
 	var out bytes.Buffer
-	if code := run(t.Context(), []string{"version"}, "", &out, io.Discard); code != 0 || strings.TrimSpace(out.String()) == "" {
+	if code := run(t.Context(), []string{"version"}, "", nil, &out, io.Discard); code != 0 || strings.TrimSpace(out.String()) == "" {
 		t.Errorf("version: code = %d, output = %q", code, out.String())
 	}
 	var stderr bytes.Buffer
-	if code := run(t.Context(), []string{"sevre"}, "", io.Discard, &stderr); code != 2 || !strings.Contains(stderr.String(), "unknown command") {
+	if code := run(t.Context(), []string{"sevre"}, "", nil, io.Discard, &stderr); code != 2 || !strings.Contains(stderr.String(), "unknown command") {
 		t.Errorf("typo: code = %d, stderr = %q", code, stderr.String())
 	}
 	stderr.Reset()
-	if code := run(t.Context(), []string{"serve", "-h"}, "canary-key", io.Discard, &stderr); code != 0 || strings.Contains(stderr.String(), "canary-key") {
+	if code := run(t.Context(), []string{"serve", "-h"}, "canary-key", nil, io.Discard, &stderr); code != 0 || strings.Contains(stderr.String(), "canary-key") {
 		t.Errorf("help: code = %d, stderr = %q", code, stderr.String())
 	}
 }

@@ -6,8 +6,8 @@
 //
 // Usage:
 //
-//	relay serve [-addr 127.0.0.1:8787] [-api-key KEY] [-state-dir DIR] [-catalog PATH]
-//	relay version
+//	relay serve [-addr 127.0.0.1:8787] [-api-key KEY] [-state-dir DIR] [-catalog PATH] [-env-keys]
+//	relay help
 package main
 
 import (
@@ -26,25 +26,38 @@ import (
 	"time"
 
 	"github.com/GrayCodeAI/relay"
-	"github.com/GrayCodeAI/relay/engine"
 	"github.com/GrayCodeAI/relay/httpapi"
 )
 
 const usage = `relay is a model gateway with an OpenAI-compatible HTTP API.
 
 Usage:
-  relay serve [flags]   serve the gateway (relay serve -h lists the flags)
-  relay version         print the version
+  relay serve                 serve the gateway
+
+Set up:
+  relay refresh [PROVIDER]    fetch the model list
+  relay login PROVIDER        save a provider key, read from standard input
+  relay logout PROVIDER       remove it
+  relay use PROVIDER MODEL    choose where requests go by default
+
+Look:
+  relay doctor                check whether requests can be served
+  relay providers             list the providers and which are configured
+  relay models [PROVIDER]     list the models and their prices
+  relay route [MODEL]         show where a request would go, and why
+  relay version               print the version
+
+relay COMMAND -h lists a command's flags.
 `
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	code := run(ctx, os.Args[1:], os.Getenv("RELAY_API_KEY"), os.Stdout, os.Stderr)
+	code := run(ctx, os.Args[1:], os.Getenv("RELAY_API_KEY"), os.Stdin, os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)
 }
 
-func run(ctx context.Context, args []string, envKey string, stdout, stderr io.Writer) int {
+func run(ctx context.Context, args []string, envKey string, stdin io.Reader, stdout, stderr io.Writer) int {
 	command := "serve"
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		command, args = args[0], args[1:]
@@ -59,17 +72,19 @@ func run(ctx context.Context, args []string, envKey string, stdout, stderr io.Wr
 		_, _ = fmt.Fprint(stdout, usage)
 		return 0
 	default:
+		if once, ok := commands[command]; ok {
+			return once.execute(ctx, command, args, stdin, stdout, stderr)
+		}
 		_, _ = fmt.Fprintf(stderr, "relay: unknown command %q\n\n%s", command, usage)
 		return 2
 	}
 }
 
 type serveConfig struct {
-	addr        string
-	stateDir    string
-	catalogPath string
-	apiKey      string
-	insecure    bool
+	commonFlags
+	addr     string
+	apiKey   string
+	insecure bool
 }
 
 func parseServe(args []string, envKey string, stderr io.Writer) (serveConfig, error) {
@@ -77,8 +92,7 @@ func parseServe(args []string, envKey string, stderr io.Writer) (serveConfig, er
 	flags := flag.NewFlagSet("relay serve", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.StringVar(&cfg.addr, "addr", "127.0.0.1:8787", "HTTP listen address")
-	flags.StringVar(&cfg.stateDir, "state-dir", "", "state directory for catalog/provider config (default: Relay's host-neutral default)")
-	flags.StringVar(&cfg.catalogPath, "catalog", "", "catalog cache path (default: derived from state-dir / Relay default)")
+	cfg.register(flags)
 	// The environment's key is applied after parsing so that -h never prints it.
 	flags.StringVar(&cfg.apiKey, "api-key", "", "API key required for /v1/* routes (default: $RELAY_API_KEY)")
 	flags.BoolVar(&cfg.insecure, "allow-unauthenticated", false, "serve a non-loopback address without an API key")
@@ -124,7 +138,7 @@ func serve(ctx context.Context, args []string, envKey string, stderr io.Writer) 
 		return 2
 	}
 	logger := log.New(stderr, "relay: ", log.LstdFlags)
-	eng, err := engine.New(engine.Options{StateDir: cfg.stateDir, CatalogPath: cfg.catalogPath})
+	eng, err := cfg.open()
 	if err != nil {
 		logger.Printf("engine: %v", err)
 		return 1
@@ -144,6 +158,9 @@ func serve(ctx context.Context, args []string, envKey string, stderr io.Writer) 
 		auth = "no authentication"
 	}
 	logger.Printf("listening on %s (%s)", listener.Addr(), auth)
+	if health := eng.CatalogHealth(ctx); health.Models == 0 {
+		logger.Print("no model list yet, so requests will fail; run: relay refresh, then relay doctor")
+	}
 
 	failed := make(chan error, 1)
 	go func() { failed <- server.Serve(listener) }()
