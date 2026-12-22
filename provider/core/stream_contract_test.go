@@ -261,6 +261,22 @@ func TestOpenAIStreamSkipsBlankEvents(t *testing.T) {
 	}
 }
 
+// "<" and "<t" could begin a think tag, so they are held back until more text
+// arrives. At the end of the answer nothing more does.
+func TestOpenAIStreamKeepsTheLastCharacters(t *testing.T) {
+	for _, answer := range []string{"a <", "<ul><li>x</li><t"} {
+		var text string
+		for _, ev := range collectStream(t, ProcessOpenAIStream,
+			fmt.Sprintf(`{"choices":[{"delta":{"content":%q}}]}`, answer),
+			`{"choices":[{"delta":{},"finish_reason":"length"}]}`, `[DONE]`) {
+			text += ev.Content
+		}
+		if text != answer {
+			t.Errorf("text = %q, want %q", text, answer)
+		}
+	}
+}
+
 func TestStreamsReportCachedAndReasoningTokens(t *testing.T) {
 	var usage *RelayUsage
 	for _, ev := range collectStream(t, ProcessOpenAIStream,

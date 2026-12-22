@@ -942,6 +942,12 @@ func ProcessOpenAIStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEvent,
 				return
 			}
 			toolsEmitted = true
+			// The text is complete too: what was held back as the possible
+			// start of a think tag is part of it.
+			if rest := splitter.pending; rest != "" && !splitter.inThink {
+				contentLen += len(rest)
+				Emit(ctx, ch, RelayStreamEvent{Type: "content", Content: rest})
+			}
 			// Sort by index so tool calls are emitted in the order the
 			// model produced them.
 			sort.SliceStable(tools, func(i, j int) bool { return tools[i].index < tools[j].index })
