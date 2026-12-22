@@ -94,6 +94,16 @@ func (cb *CircuitBreaker) Success() {
 	cb.probeInFlight = false
 }
 
+// Release ends a call that said nothing about the deployment's health, such as
+// one its caller cancelled. Without it, a half-open circuit would wait for the
+// result of that call forever.
+func (cb *CircuitBreaker) Release() {
+	cb.mu.Lock()
+	defer cb.mu.Unlock()
+
+	cb.probeInFlight = false
+}
+
 // Failure records a failed call. If the threshold is reached, the circuit opens.
 // In HalfOpen state a single failure immediately re-opens the circuit so the
 // next probe only occurs after another full cooldown.

@@ -118,6 +118,14 @@ func parseRetryDelay(errMsg string, maxDelay time.Duration) time.Duration {
 	return time.Duration(val * float64(unit))
 }
 
+type withoutRetriesKey struct{}
+
+// WithoutRetries makes DoWithRetry send a request once. A router uses it while
+// it has another deployment to try, which is quicker than waiting for this one.
+func WithoutRetries(ctx context.Context) context.Context {
+	return context.WithValue(ctx, withoutRetriesKey{}, true)
+}
+
 // DoWithRetry executes an HTTP request with retry logic.
 //
 // Note: DoWithRetry operates at the transport layer, before
@@ -130,6 +138,9 @@ func parseRetryDelay(errMsg string, maxDelay time.Duration) time.Duration {
 func DoWithRetry(ctx context.Context, httpClient *http.Client, req *http.Request, rc RetryConfig, logger *slog.Logger) (*http.Response, error) {
 	var lastErr error
 	var lastResp *http.Response
+	if ctx.Value(withoutRetriesKey{}) != nil {
+		rc.MaxRetries = 0
+	}
 
 	for attempt := 0; attempt <= rc.MaxRetries; attempt++ {
 		if attempt > 0 {

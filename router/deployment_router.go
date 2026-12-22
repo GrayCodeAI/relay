@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"github.com/GrayCodeAI/relay/catalog"
 	"github.com/GrayCodeAI/relay/llm"
 	"github.com/GrayCodeAI/relay/provider/core"
+	"github.com/GrayCodeAI/relay/types"
 )
 
 type DeploymentChoice struct {
@@ -151,7 +153,9 @@ func (r *DeploymentRouter) Chat(ctx context.Context, messages []core.RelayMessag
 	}
 	var lastErr error
 	attemptsMade := 0
-	for stageIndex, stage := range r.routeFor(target.canonicalModelID) {
+	stages := r.routeFor(target.canonicalModelID)
+	failed := map[string]bool{}
+	for stageIndex, stage := range stages {
 		choices := r.eligibleChoices(target, stage, opts)
 		if len(choices) == 0 {
 			lastErr = r.noChoiceError(stageIndex, stage)
@@ -171,9 +175,14 @@ func (r *DeploymentRouter) Chat(ctx context.Context, messages []core.RelayMessag
 				lastErr = fmt.Errorf("stage %d has no available deployments", stageIndex)
 				break
 			}
+			attemptCtx, err := r.attemptContext(ctx, target, opts, choice.DeploymentID, choices, stages[stageIndex+1:], failed, attempt)
+			if err != nil {
+				r.getCircuitBreaker(choice.DeploymentID).Release()
+				return nil, err
+			}
 			attemptsMade++
 			start := time.Now()
-			resp, err := r.chatWithDeployment(ctx, messages, opts, target, choice.DeploymentID)
+			resp, err := r.chatWithDeployment(attemptCtx, messages, opts, target, choice.DeploymentID)
 			if err == nil {
 				r.recordSuccess(choice.DeploymentID)
 				var usage *core.RelayUsage
@@ -188,9 +197,11 @@ func (r *DeploymentRouter) Chat(ctx context.Context, messages []core.RelayMessag
 			if ctx.Err() != nil {
 				// The caller cancelled or its deadline passed: stop, and do not
 				// count the failure against the deployment.
+				r.getCircuitBreaker(choice.DeploymentID).Release()
 				return nil, err
 			}
 			r.recordFailure(choice.DeploymentID, err)
+			failed[choice.DeploymentID] = true
 			if !IsTransient(err) {
 				if ShouldTryNextDeployment(err) {
 					break
@@ -206,6 +217,40 @@ func (r *DeploymentRouter) Chat(ctx context.Context, messages []core.RelayMessag
 	return nil, fmt.Errorf("deployment router: all deployments failed for %q: %w", target.canonicalModelID, lastErr)
 }
 
+// retryPause bounds the wait before a deployment is tried again.
+const (
+	retryPauseBase = 250 * time.Millisecond
+	retryPauseMax  = 2 * time.Second
+)
+
+// attemptContext prepares one attempt on deploymentID. While a deployment that
+// has not failed yet could take the request, the client of this one does not
+// retry by itself: the stage's Retries alone say how often it is tried. A
+// deployment that just failed gets a moment before it is tried again.
+func (r *DeploymentRouter) attemptContext(ctx context.Context, target deploymentTarget, opts core.ChatOptions, deploymentID string, choices []DeploymentChoice, later []RoutingStage, failed map[string]bool, attempt int) (context.Context, error) {
+	untried := func(choices []DeploymentChoice) bool {
+		return slices.ContainsFunc(choices, func(c DeploymentChoice) bool {
+			return c.DeploymentID != deploymentID && !failed[c.DeploymentID]
+		})
+	}
+	another := untried(choices) || slices.ContainsFunc(later, func(stage RoutingStage) bool {
+		return untried(r.eligibleChoices(target, stage, opts))
+	})
+	if !another {
+		return ctx, nil
+	}
+	if failed[deploymentID] {
+		pause := time.NewTimer(types.BackoffDelay(max(attempt-1, 0), retryPauseBase, retryPauseMax))
+		defer pause.Stop()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-pause.C:
+		}
+	}
+	return core.WithoutRetries(ctx), nil
+}
+
 func (r *DeploymentRouter) StreamChat(ctx context.Context, messages []core.RelayMessage, opts core.ChatOptions) (*core.StreamResult, error) {
 	target, err := r.resolveTarget(opts.Model)
 	if err != nil {
@@ -218,7 +263,9 @@ func (r *DeploymentRouter) StreamChat(ctx context.Context, messages []core.Relay
 		var lastErr error
 		var lastRoute *llm.ResolvedRoute
 		attemptsMade := 0
-		for stageIndex, stage := range r.routeFor(target.canonicalModelID) {
+		stages := r.routeFor(target.canonicalModelID)
+		failed := map[string]bool{}
+		for stageIndex, stage := range stages {
 			choices := r.eligibleChoices(target, stage, opts)
 			if len(choices) == 0 {
 				lastErr = r.noChoiceError(stageIndex, stage)
@@ -238,13 +285,19 @@ func (r *DeploymentRouter) StreamChat(ctx context.Context, messages []core.Relay
 					lastErr = fmt.Errorf("stage %d has no available deployments", stageIndex)
 					break
 				}
+				attemptCtx, err := r.attemptContext(streamCtx, target, opts, choice.DeploymentID, choices, stages[stageIndex+1:], failed, attempt)
+				if err != nil {
+					r.getCircuitBreaker(choice.DeploymentID).Release()
+					return
+				}
 				attemptsMade++
 				route := r.deploymentRoute(opts, target, choice.DeploymentID, attemptsMade)
 				lastRoute = route
 				if !sendRouterEvent(streamCtx, out, core.RelayStreamEvent{Type: "route_changed", Route: route}) {
+					r.getCircuitBreaker(choice.DeploymentID).Release()
 					return
 				}
-				fallback, err := r.streamWithDeployment(streamCtx, out, messages, opts, target, choice.DeploymentID, *route)
+				fallback, err := r.streamWithDeployment(attemptCtx, out, messages, opts, target, choice.DeploymentID, *route)
 				if err == nil {
 					r.recordSuccess(choice.DeploymentID)
 					return
@@ -255,10 +308,12 @@ func (r *DeploymentRouter) StreamChat(ctx context.Context, messages []core.Relay
 					// matches context.DeadlineExceeded but must fail over. No
 					// failover and no breaker failure; the coordinated wrapper
 					// around this stream emits the terminal cancelled event.
+					r.getCircuitBreaker(choice.DeploymentID).Release()
 					return
 				}
 				lastErr = err
 				r.recordFailure(choice.DeploymentID, err)
+				failed[choice.DeploymentID] = true
 				if !fallback {
 					if !streamFailureForwarded(err) {
 						sendRouterEvent(streamCtx, out, routerErrorEvent(err, route))
@@ -1109,6 +1164,7 @@ func (r *DeploymentRouter) recordSuccess(deploymentID string) {
 // failure caused by the caller's own cancellation or deadline.
 func (r *DeploymentRouter) recordFailure(deploymentID string, err error) {
 	if !shouldRecordBreakerFailure(err) {
+		r.getCircuitBreaker(deploymentID).Release()
 		return
 	}
 	if cb := r.getCircuitBreaker(deploymentID); cb != nil {

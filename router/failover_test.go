@@ -1,0 +1,180 @@
+package router
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/GrayCodeAI/relay/provider/core"
+)
+
+// scripted answers with the next of its errors, and then without one.
+type scripted struct {
+	deploymentMockProvider
+	errs    []error
+	calls   int
+	retries []bool // whether each call let the HTTP client retry
+	onCall  func()
+}
+
+func (s *scripted) next(ctx context.Context) error {
+	s.calls++
+	if s.onCall != nil {
+		s.onCall()
+	}
+	s.retries = append(s.retries, clientRetries(ctx))
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s.calls <= len(s.errs) {
+		return s.errs[s.calls-1]
+	}
+	return nil
+}
+
+func (s *scripted) Chat(ctx context.Context, _ []core.RelayMessage, _ core.ChatOptions) (*core.RelayResponse, error) {
+	if err := s.next(ctx); err != nil {
+		return nil, err
+	}
+	return &core.RelayResponse{Content: "ok"}, nil
+}
+
+func (s *scripted) StreamChat(ctx context.Context, _ []core.RelayMessage, _ core.ChatOptions) (*core.StreamResult, error) {
+	if err := s.next(ctx); err != nil {
+		return nil, err
+	}
+	events := make(chan core.RelayStreamEvent, 2)
+	events <- core.RelayStreamEvent{Type: "content", Content: "ok"}
+	events <- core.RelayStreamEvent{Type: "done"}
+	close(events)
+	return &core.StreamResult{Events: events}, nil
+}
+
+type countingTransport struct{ calls int }
+
+func (c *countingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	c.calls++
+	return nil, errors.New("unreachable")
+}
+
+// clientRetries asks the HTTP client itself whether it would retry.
+func clientRetries(ctx context.Context) bool {
+	transport := &countingTransport{}
+	req, _ := http.NewRequestWithContext(context.WithoutCancel(ctx), http.MethodGet, "http://127.0.0.1", nil)
+	_, _ = core.DoWithRetry(req.Context(), &http.Client{Transport: transport}, req, core.NewRetryConfig(1, time.Nanosecond, time.Nanosecond), slog.New(slog.DiscardHandler))
+	return transport.calls > 1
+}
+
+func status(code int) error {
+	return &core.RelayError{StatusCode: code, Message: fmt.Sprintf("simulated %d", code)}
+}
+
+const failoverModel = "anthropic/claude-sonnet-4-6"
+
+// newFailover routes to anthropic-direct, tried twice, and then to
+// anthropic-vertex when there is one.
+func newFailover(t *testing.T, breakers *CircuitBreakers, direct, vertex *scripted) *DeploymentRouter {
+	t.Helper()
+	deployments := map[string]DeploymentAdapter{"anthropic-direct": {Provider: direct}}
+	stages := []RoutingStage{{Deployments: []DeploymentChoice{{DeploymentID: "anthropic-direct", Weight: 100}}, Retries: 1}}
+	if vertex != nil {
+		deployments["anthropic-vertex"] = DeploymentAdapter{Provider: vertex}
+		stages = append(stages, RoutingStage{Deployments: []DeploymentChoice{{DeploymentID: "anthropic-vertex", Weight: 100}}})
+	}
+	r, err := NewDeploymentRouter(DeploymentRouterOptions{
+		Catalog: testCompiledCatalog(t), Deployments: deployments, Breakers: breakers,
+		Routing: RoutingPolicy{Providers: map[string][]RoutingStage{"anthropic": stages}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// bothWays runs test with whole answers and with streams.
+func bothWays(t *testing.T, test func(t *testing.T, ask func(context.Context, *DeploymentRouter) error)) {
+	messages := []core.RelayMessage{{Role: "user", Content: "hi"}}
+	opts := core.ChatOptions{Model: failoverModel}
+	t.Run("chat", func(t *testing.T) {
+		test(t, func(ctx context.Context, r *DeploymentRouter) error {
+			_, err := r.Chat(ctx, messages, opts)
+			return err
+		})
+	})
+	t.Run("stream", func(t *testing.T) {
+		test(t, func(ctx context.Context, r *DeploymentRouter) error {
+			stream, err := r.StreamChat(ctx, messages, opts)
+			if err != nil {
+				return err
+			}
+			for event := range stream.Events {
+				if event.Error != "" {
+					err = errors.New(event.Error)
+				}
+			}
+			return err
+		})
+	})
+}
+
+// With another provider ready, a failing one is tried as often as its stage
+// says; it used to be called four times as often, over several seconds.
+func TestFailoverDoesNotWaitForTheClientsRetries(t *testing.T) {
+	bothWays(t, func(t *testing.T, ask func(context.Context, *DeploymentRouter) error) {
+		direct, vertex := &scripted{errs: []error{status(503), status(503), status(503)}}, &scripted{}
+		if err := ask(t.Context(), newFailover(t, nil, direct, vertex)); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(direct.retries, []bool{false, false}) || !slices.Equal(vertex.retries, []bool{true}) {
+			t.Fatalf("client retries: direct %v, vertex %v; want two calls without, then one with", direct.retries, vertex.retries)
+		}
+	})
+}
+
+func TestTheOnlyDeploymentKeepsTheClientsRetries(t *testing.T) {
+	bothWays(t, func(t *testing.T, ask func(context.Context, *DeploymentRouter) error) {
+		direct := &scripted{}
+		if err := ask(t.Context(), newFailover(t, nil, direct, nil)); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(direct.retries, []bool{true}) {
+			t.Fatalf("client retries: %v, want one call with", direct.retries)
+		}
+	})
+}
+
+// One request tests a paused deployment. If it ends without an answer about
+// the deployment's health, the next request must be able to test it again.
+func TestAPausedDeploymentIsTestedAgainAfterAnInconclusiveTest(t *testing.T) {
+	for name, inconclusive := range map[string]error{"rate limited": status(429), "key refused": status(401), "cancelled": context.Canceled} {
+		t.Run(name, func(t *testing.T) {
+			bothWays(t, func(t *testing.T, ask func(context.Context, *DeploymentRouter) error) {
+				breakers := NewCircuitBreakers(CircuitBreakerConfig{Threshold: 1, Cooldown: time.Nanosecond})
+				breakers.get("anthropic-direct").Failure()
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				direct := &scripted{errs: []error{inconclusive, inconclusive}}
+				if inconclusive == context.Canceled {
+					direct.onCall = cancel
+				}
+				if err := ask(ctx, newFailover(t, breakers, direct, nil)); err == nil {
+					t.Log("the inconclusive request reported no error")
+				}
+				// A cancelled stream ends for its reader before the router is done.
+				for deadline := time.Now().Add(5 * time.Second); !breakers.get("anthropic-direct").Ready(); time.Sleep(time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatal("the deployment can never be tested again")
+					}
+				}
+				if err := ask(t.Context(), newFailover(t, breakers, &scripted{}, nil)); err != nil {
+					t.Fatal(err)
+				}
+			})
+		})
+	}
+}
