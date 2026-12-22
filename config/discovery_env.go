@@ -49,7 +49,7 @@ func mergeDiscoveryEnvFromConfig(env map[string]string, cfg *ProviderConfig, all
 	if base, err := ResolveXiaomiOpenAIBase(ProviderXiaomiMimoTokenPlan, cfg); err == nil && base != "" {
 		env[EnvXiaomiTokenPlanBaseURL] = base
 	}
-	if paygBase := strings.TrimSpace(cfg.XiaomiMimoPaygBaseURL); paygBase != "" {
+	if paygBase := strings.TrimSpace(firstNonEmpty(cfg.XiaomiMimoPaygBaseURL, cfg.XiaomiBaseURL)); paygBase != "" {
 		env[EnvXiaomiPaygBaseURL] = paygBase
 	}
 	setDiscoveryEnv(env, "ANTHROPIC_BASE_URL", cfg.AnthropicBaseURL)
@@ -71,6 +71,11 @@ func mergeDiscoveryEnvFromConfig(env map[string]string, cfg *ProviderConfig, all
 	setDiscoveryEnv(env, "GROQ_BASE_URL", cfg.GroqBaseURL)
 	setDiscoveryEnv(env, "CLINE_API_BASE", cfg.ClinePassBaseURL)
 	setDiscoveryEnv(env, "FIREWORKS_BASE_URL", cfg.FireworksBaseURL)
+	setDiscoveryEnv(env, "CONCENTRATE_BASE_URL", cfg.ConcentrateBaseURL)
+	setDiscoveryEnv(env, "OPENGATEWAY_BASE_URL", cfg.OpenGatewayBaseURL)
+	setDiscoveryEnv(env, "STEP_BASE_URL", cfg.StepFunBaseURL)
+	setDiscoveryEnv(env, "AGNES_BASE_URL", cfg.AgnesBaseURL)
+	setDiscoveryEnv(env, "REFLECTION_BASE_URL", cfg.ReflectionBaseURL)
 	if ollamaBase := NormalizeOllamaOpenAIBaseURL(AsNonEmptyString(cfg.OllamaBaseURL)); ollamaBase != "" {
 		env["OLLAMA_BASE_URL"] = ollamaBase
 	}
@@ -116,6 +121,12 @@ func mergeDeploymentBaseURL(env map[string]string, deploymentID, baseURL string)
 		"opencodego":                    "OPENCODEGO_BASE_URL",
 		"ollama-local":                  "OLLAMA_BASE_URL",
 		"fireworks-direct":              "FIREWORKS_BASE_URL",
+		"concentrate-payg":              "CONCENTRATE_BASE_URL",
+		"opengateway-payg":              "OPENGATEWAY_BASE_URL",
+		"stepfun-direct":                "STEP_BASE_URL",
+		"agnes-direct":                  "AGNES_BASE_URL",
+		"longcat-direct":                "LONGCAT_BASE_URL",
+		"reflection-direct":             "REFLECTION_BASE_URL",
 	}
 	if key := keys[deploymentID]; key != "" {
 		setDiscoveryEnv(env, key, baseURL)
