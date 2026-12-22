@@ -311,7 +311,12 @@ func (c *GeminiClient) buildBody(messages []core.RelayMessage, opts core.ChatOpt
 		case "assistant":
 			gc.Role = "model"
 		case "system":
-			systemInstruction = &geminiContent{Parts: []geminiPart{{Text: msg.Content}}}
+			if text := systemText(msg); text != "" {
+				if systemInstruction == nil {
+					systemInstruction = &geminiContent{}
+				}
+				systemInstruction.Parts = append(systemInstruction.Parts, geminiPart{Text: text})
+			}
 			continue
 		default:
 			gc.Role = "user"

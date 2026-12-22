@@ -304,11 +304,13 @@ func BuildAnthropicMessages(messages []core.RelayMessage) ([]map[string]interfac
 }
 
 func buildAnthropicMessages(messages []core.RelayMessage) ([]map[string]interface{}, string) {
-	var system string
+	var system []string
 	msgs := make([]map[string]interface{}, 0, len(messages))
 	for _, m := range messages {
 		if m.Role == "system" {
-			system = m.Content
+			if text := systemText(m); text != "" {
+				system = append(system, text)
+			}
 			continue
 		}
 		// Assistant message with tool_use blocks
@@ -425,7 +427,22 @@ func buildAnthropicMessages(messages []core.RelayMessage) ([]map[string]interfac
 		}
 		msgs = append(msgs, map[string]interface{}{"role": m.Role, "content": m.Content})
 	}
-	return msgs, system
+	return msgs, strings.Join(system, "\n\n")
+}
+
+// systemText returns the text of a system message for formats that carry it
+// outside the conversation.
+func systemText(m core.RelayMessage) string {
+	if len(m.ContentParts) == 0 {
+		return m.Content
+	}
+	var texts []string
+	for _, part := range m.ContentParts {
+		if part.Type == "text" && part.Text != "" {
+			texts = append(texts, part.Text)
+		}
+	}
+	return strings.Join(texts, "\n\n")
 }
 
 // audioFormatToMediaType converts a short audio format string to a full MIME type.

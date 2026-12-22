@@ -73,3 +73,21 @@ func TestEveryFormatSendsTheSystemPrompt(t *testing.T) {
 		}
 	}
 }
+
+// Compaction summaries and injected context arrive as further system messages,
+// and OpenAI clients may send one as content parts.
+func TestEveryFormatKeepsEverySystemMessage(t *testing.T) {
+	messages := []core.RelayMessage{
+		{Role: "system", Content: "first rule"},
+		{Role: "system", ContentParts: []core.ContentPart{{Type: "text", Text: "second rule"}}},
+		{Role: "user", Content: "question"},
+		{Role: "system", Content: "third rule"},
+	}
+	for format, body := range requestBodies(t, messages, core.ChatOptions{System: "from options"}) {
+		for _, want := range []string{"from options", "first rule", "second rule", "third rule", "question"} {
+			if strings.Count(body, want) != 1 {
+				t.Errorf("%s did not send %q: %s", format, want, body)
+			}
+		}
+	}
+}
