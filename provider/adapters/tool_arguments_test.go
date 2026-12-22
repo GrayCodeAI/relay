@@ -87,3 +87,24 @@ func TestBrokenToolArgumentsAreNotReportedAsEmpty(t *testing.T) {
 		}
 	}
 }
+
+// Sessions saved by older versions, and hosts that build messages themselves,
+// have calls with nil arguments. Providers accept only an object.
+func TestEveryFormatSendsAnObjectForMissingArguments(t *testing.T) {
+	messages := []core.RelayMessage{
+		{Role: "assistant", ToolUse: []core.ToolCall{{ID: "call-1", Name: "list"}}},
+		{Role: "user", ToolResults: []core.ToolResult{{ToolUseID: "call-1", Content: "done"}}},
+	}
+	for format, body := range requestBodies(t, messages, core.ChatOptions{}) {
+		want := `"input":{}`
+		switch format {
+		case "openai", "azure", "concentrate":
+			want = `"arguments":"{}"`
+		case "gemini":
+			want = `"functionCall":{`
+		}
+		if !strings.Contains(body, want) || strings.Contains(body, "null") {
+			t.Errorf("%s: the call without arguments was sent as %s", format, body)
+		}
+	}
+}

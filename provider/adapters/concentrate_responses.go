@@ -432,7 +432,7 @@ func (c *ConcentrateResponsesClient) messagesToInput(messages []core.RelayMessag
 		}
 
 		for _, call := range msg.ToolUse {
-			arguments, _ := json.Marshal(call.Arguments)
+			arguments, _ := json.Marshal(callArguments(call))
 			input = append(input, map[string]interface{}{
 				"type":      "function_call",
 				"call_id":   call.ID,

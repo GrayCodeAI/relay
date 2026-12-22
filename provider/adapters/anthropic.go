@@ -324,7 +324,7 @@ func buildAnthropicMessages(messages []core.RelayMessage) ([]map[string]interfac
 					"type":  "tool_use",
 					"id":    tc.ID,
 					"name":  tc.Name,
-					"input": tc.Arguments,
+					"input": callArguments(tc),
 				})
 			}
 			msgs = append(msgs, map[string]interface{}{"role": "assistant", "content": content})

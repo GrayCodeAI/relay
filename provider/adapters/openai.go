@@ -156,6 +156,15 @@ type openaiResponse struct {
 	} `json:"usage"`
 }
 
+// callArguments returns the arguments of a call to replay. Providers accept
+// only an object, and nil would be sent as null.
+func callArguments(call core.ToolCall) map[string]interface{} {
+	if call.Arguments == nil {
+		return map[string]interface{}{}
+	}
+	return call.Arguments
+}
+
 // openAIToolChoice converts an Anthropic-style core.ToolChoiceOption to OpenAI wire format.
 // Anthropic: {type: "auto"|"any"|"tool"|"none", name: "X"}
 // OpenAI:    "auto" | "none" | "required" | {type: "function", function: {name: "X"}}
@@ -283,7 +292,7 @@ func buildRequestBase(messages []core.RelayMessage, opts core.ChatOptions, strea
 		if len(m.ToolUse) > 0 {
 			toolCalls := make([]map[string]interface{}, len(m.ToolUse))
 			for i, tc := range m.ToolUse {
-				args, _ := json.Marshal(tc.Arguments)
+				args, _ := json.Marshal(callArguments(tc))
 				toolCalls[i] = map[string]interface{}{
 					"id":   tc.ID,
 					"type": "function",
