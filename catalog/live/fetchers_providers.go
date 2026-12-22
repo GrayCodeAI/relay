@@ -493,34 +493,23 @@ func FetchAnthropic(env map[string]string) ([]Entry, error) {
 	return entries, nil
 }
 
-func redactGeminiKey(err error, key string) error {
-	if err == nil {
-		return nil
-	}
-	msg := err.Error()
-	if key != "" {
-		msg = strings.ReplaceAll(msg, key, "[redacted]")
-	}
-	return fmt.Errorf("%s", msg)
-}
-
 func FetchGemini(env map[string]string) ([]Entry, error) {
 	apiKey := strings.TrimSpace(env["GEMINI_API_KEY"])
 	if apiKey == "" {
 		return nil, nil
 	}
 	base := strings.TrimRight(envOr(env, "GEMINI_BASE_URL", "https://generativelanguage.googleapis.com"), "/")
-	url := base + "/v1beta/models?key=" + apiKey
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, base+"/v1beta/models", nil)
 	if err != nil {
 		return nil, fmt.Errorf("live: create request: %w", err)
 	}
+	req.Header.Set("x-goog-api-key", apiKey)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "relay-model-catalog/1.0")
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, redactGeminiKey(err, apiKey)
+		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {

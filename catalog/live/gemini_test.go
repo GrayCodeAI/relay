@@ -20,7 +20,10 @@ func TestFetchGemini_MockHTTPServer(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		if r.URL.Query().Get("key") == "" {
+		if strings.Contains(r.URL.RawQuery, "AIzaTest123") {
+			t.Error("the key is in the URL, which servers and proxies write to their logs")
+		}
+		if r.Header.Get("x-goog-api-key") == "" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
