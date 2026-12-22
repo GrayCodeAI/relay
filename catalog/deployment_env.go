@@ -86,8 +86,8 @@ var DefaultDeploymentEnvFallbacks = func() map[string][]EnvFallback {
 
 // EnsureDeploymentEnvFallbacks fills missing env_fallbacks from the embedded seed.
 // Published catalogs with env_fallbacks set are left unchanged, except that a
-// deployment never falls back to another provider's key: model lists saved by
-// older versions sent the OpenAI key to Ollama and Azure addresses.
+// deployment never falls back to another provider's key or address: model lists
+// saved by older versions sent the OpenAI key to Ollama and Azure addresses.
 func EnsureDeploymentEnvFallbacks(c *Catalog) {
 	if c == nil || c.Deployments == nil {
 		return
@@ -100,28 +100,35 @@ func EnsureDeploymentEnvFallbacks(c *Catalog) {
 			}
 			continue
 		}
-		if own, found := withoutForeignKeys(id, dep.EnvFallbacks); found {
+		if own, found := withoutForeignEnv(id, dep.EnvFallbacks); found {
 			dep.EnvFallbacks = own
 			c.Deployments[id] = dep
 		}
 	}
 }
 
-// withoutForeignKeys drops the variables that hold the key of a provider other
-// than the deployment's, and reports whether there were any.
-func withoutForeignKeys(deploymentID string, fallbacks []EnvFallback) ([]EnvFallback, bool) {
+// withoutForeignEnv drops the variables that hold the key or address of a
+// provider other than the deployment's, and reports whether there were any.
+func withoutForeignEnv(deploymentID string, fallbacks []EnvFallback) ([]EnvFallback, bool) {
 	found := false
 	own := slices.Clone(fallbacks)
 	for i := range own {
 		own[i].Env = slices.DeleteFunc(slices.Clone(own[i].Env), func(env string) bool {
-			owner, ok := registry.SpecByEnvVar(env)
-			foreign := ok && owner.RequiresKey && owner.DeploymentID != deploymentID &&
-				!slices.Contains(EnvVarsForDeployment(deploymentID), env)
+			foreign := isForeignEnv(deploymentID, env)
 			found = found || foreign
 			return foreign
 		})
 	}
 	return own, found
+}
+
+func isForeignEnv(deploymentID, env string) bool {
+	if slices.Contains(EnvVarsForDeployment(deploymentID), env) {
+		return false
+	}
+	owner, isKey := registry.SpecByEnvVar(env)
+	return isKey && owner.DeploymentID != deploymentID ||
+		slices.ContainsFunc(registry.All(), func(spec registry.ProviderSpec) bool { return slices.Contains(spec.BaseURLEnv, env) })
 }
 
 // DiscoveryEnvKeysFromCatalog returns env var names needed for catalog discovery

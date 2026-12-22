@@ -83,7 +83,7 @@ func providerSpecs() []ProviderSpec {
 		{
 			ProviderID: "zai_coding", DisplayName: "Z.AI — Coding Plan", DeploymentID: "zai_coding-direct", SortOrder: 24, ChatPreference: 8,
 			RequiresKey: true, CredentialEnv: "ZAI_CODING_API_KEY",
-			BaseURLEnv: []string{"ZAI_CODING_BASE_URL", "ZAI_BASE_URL"},
+			BaseURLEnv: []string{"ZAI_CODING_BASE_URL"},
 			ProbeKind:  ProbeOpenAIModels, ProbeBaseURL: "https://api.z.ai/api/coding/paas/v4",
 			LiveFetcherKey: "zai_coding", LiveCatalogKey: "zai_coding",
 			ProtocolID: "openai-chat-completions", AdapterID: "zai_coding", RuntimeProfileKey: "zai_coding",
