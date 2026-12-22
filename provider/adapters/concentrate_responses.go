@@ -482,15 +482,7 @@ func (c *ConcentrateResponsesClient) toRelayResponse(resp responsesResponse) *co
 	// Extract tool calls
 	for _, item := range resp.Output {
 		if item.Type == "function_call" {
-			var args map[string]interface{}
-			if item.Arguments != "" {
-				_ = json.Unmarshal([]byte(item.Arguments), &args)
-			}
-			relayResp.ToolCalls = append(relayResp.ToolCalls, core.ToolCall{
-				ID:        item.CallID,
-				Name:      item.Name,
-				Arguments: args,
-			})
+			relayResp.ToolCalls = append(relayResp.ToolCalls, core.NewToolCall(item.CallID, item.Name, item.Arguments))
 		}
 	}
 
@@ -598,19 +590,9 @@ func (c *ConcentrateResponsesClient) handleStream(ctx context.Context, cancel co
 				if event.Arguments != "" {
 					item.Arguments = event.Arguments
 				}
-				var args map[string]interface{}
-				if item.Arguments != "" {
-					_ = json.Unmarshal([]byte(item.Arguments), &args)
-				}
 				emittedToolCall = true
-				if !sendConcentrateStreamEvent(ctx, events, core.RelayStreamEvent{
-					Type: "tool_call",
-					ToolCall: &core.ToolCall{
-						ID:        item.CallID,
-						Name:      item.Name,
-						Arguments: args,
-					},
-				}) {
+				call := core.NewToolCall(item.CallID, item.Name, item.Arguments)
+				if !sendConcentrateStreamEvent(ctx, events, core.RelayStreamEvent{Type: "tool_call", ToolCall: &call}) {
 					return
 				}
 			case "response.completed":

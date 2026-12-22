@@ -945,20 +945,8 @@ func ProcessOpenAIStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEvent,
 			// model produced them.
 			sort.SliceStable(tools, func(i, j int) bool { return tools[i].index < tools[j].index })
 			for _, t := range tools {
-				args := map[string]interface{}{}
-				raw := strings.TrimSpace(t.argsBuf.String())
-				if raw == "" {
-					raw = "{}" // a call without arguments
-				}
-				if err := json.Unmarshal([]byte(raw), &args); err != nil {
-					// On parse failure, pass the raw string as _raw so
-					// the caller sees something rather than a nil map.
-					args = map[string]interface{}{"_raw": t.argsBuf.String()}
-				}
-				Emit(ctx, ch, RelayStreamEvent{
-					Type:     "tool_call",
-					ToolCall: &ToolCall{ID: t.id, Name: t.name, Arguments: args},
-				})
+				call := NewToolCall(t.id, t.name, t.argsBuf.String())
+				Emit(ctx, ch, RelayStreamEvent{Type: "tool_call", ToolCall: &call})
 			}
 		}
 
@@ -1136,6 +1124,21 @@ func ProcessOpenAIStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEvent,
 		}
 	}()
 	return ch
+}
+
+// NewToolCall builds a call from its wire fields. A call without arguments
+// gets an empty object. Arguments that are not a JSON object are kept under
+// "_raw", so a host can tell a broken call from one without arguments.
+func NewToolCall(id, name, arguments string) ToolCall {
+	args := map[string]interface{}{}
+	if strings.TrimSpace(arguments) != "" {
+		if err := json.Unmarshal([]byte(arguments), &args); err != nil {
+			args = map[string]interface{}{"_raw": arguments}
+		} else if args == nil { // the document was "null"
+			args = map[string]interface{}{}
+		}
+	}
+	return ToolCall{ID: id, Name: name, Arguments: args}
 }
 
 func Emit(ctx context.Context, ch chan<- RelayStreamEvent, evt RelayStreamEvent) {

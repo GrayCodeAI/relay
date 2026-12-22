@@ -104,9 +104,7 @@ func (c *AzureClient) Chat(ctx context.Context, messages []core.RelayMessage, op
 		result.Content = ch.Message.Content
 		result.FinishReason = ch.FinishReason
 		for _, tc := range ch.Message.ToolCalls {
-			var args map[string]interface{}
-			_ = json.Unmarshal([]byte(tc.Function.Arguments), &args)
-			result.ToolCalls = append(result.ToolCalls, core.ToolCall{ID: tc.ID, Name: tc.Function.Name, Arguments: args})
+			result.ToolCalls = append(result.ToolCalls, core.NewToolCall(tc.ID, tc.Function.Name, tc.Function.Arguments))
 		}
 	}
 	if or.Usage != nil {

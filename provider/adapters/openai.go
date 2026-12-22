@@ -544,11 +544,7 @@ func (c *OpenAIClient) Chat(ctx context.Context, messages []core.RelayMessage, o
 		result.Thinking = ch.Message.ReasoningContent
 		result.FinishReason = ch.FinishReason
 		for _, tc := range ch.Message.ToolCalls {
-			var args map[string]interface{}
-			if err := json.Unmarshal([]byte(tc.Function.Arguments), &args); err != nil {
-				c.logger.Warn("openai: failed to parse tool call arguments", "error", err, "tool_name", tc.Function.Name)
-			}
-			result.ToolCalls = append(result.ToolCalls, core.ToolCall{ID: tc.ID, Name: tc.Function.Name, Arguments: args})
+			result.ToolCalls = append(result.ToolCalls, core.NewToolCall(tc.ID, tc.Function.Name, tc.Function.Arguments))
 		}
 	}
 	if or.Usage != nil {
