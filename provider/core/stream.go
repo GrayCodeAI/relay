@@ -1002,7 +1002,10 @@ func ProcessOpenAIStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEvent,
 					return
 				}
 				data := strings.TrimSpace(evt.Data)
-				if data == "" || data == "[DONE]" {
+				if data == "" {
+					continue
+				}
+				if data == "[DONE]" {
 					finish(finishReason)
 					return
 				}

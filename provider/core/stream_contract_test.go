@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"slices"
 	"strings"
@@ -240,6 +241,23 @@ func TestOpenAIStreamSeparatesCallsThatShareAnIndex(t *testing.T) {
 				t.Fatalf("calls = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// An event with blank data carries nothing. Some servers send one to keep the
+// connection open.
+func TestOpenAIStreamSkipsBlankEvents(t *testing.T) {
+	body := io.NopCloser(strings.NewReader("data: {\"choices\":[{\"delta\":{\"content\":\"one \"}}]}\n\n" +
+		"data: \n\n: ping\n\n" +
+		"data: {\"choices\":[{\"delta\":{\"content\":\"two\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
+	var text string
+	var last RelayStreamEvent
+	for ev := range ProcessOpenAIStream(t.Context(), ParseSSEStream(t.Context(), body, slog.Default()), slog.Default()) {
+		text += ev.Content
+		last = ev
+	}
+	if text != "one two" || last.Type != "done" || last.StopReason != "stop" {
+		t.Fatalf("text = %q, terminal event = %+v", text, last)
 	}
 }
 
