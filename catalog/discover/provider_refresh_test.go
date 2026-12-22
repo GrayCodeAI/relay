@@ -13,7 +13,6 @@ import (
 )
 
 func TestRefreshProvider_MergesLiveModelsIntoCache(t *testing.T) {
-	t.Parallel()
 	body, err := os.ReadFile("../live/testdata/canopywave_models.json")
 	if err != nil {
 		t.Fatal(err)
@@ -23,7 +22,9 @@ func TestRefreshProvider_MergesLiveModelsIntoCache(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	// RefreshProvider writes the default cache, which must not be the user's.
 	cachePath := filepath.Join(t.TempDir(), "model_catalog.json")
+	t.Setenv("RELAY_MODEL_CATALOG_PATH", cachePath)
 	base := catalog.SeedCatalog()
 	if err := catalog.WriteCatalogCache(cachePath, &base); err != nil {
 		t.Fatal(err)
@@ -38,6 +39,9 @@ func TestRefreshProvider_MergesLiveModelsIntoCache(t *testing.T) {
 	}
 	if result == nil || result.Compiled == nil {
 		t.Fatal("expected compiled catalog")
+	}
+	if result.CachePath != cachePath {
+		t.Fatalf("wrote %s, want %s", result.CachePath, cachePath)
 	}
 	entries := catalog.ModelEntriesForProvider(result.Compiled, "canopywave")
 	if len(entries) != 2 {
