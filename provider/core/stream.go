@@ -1146,6 +1146,7 @@ func NewToolCall(id, name, arguments string) ToolCall {
 	return ToolCall{ID: id, Name: name, Arguments: args}
 }
 
+// newToolCallID returns an id that is unique in the conversation.
 func newToolCallID() string { return "call_" + rand.Text() }
 
 func Emit(ctx context.Context, ch chan<- RelayStreamEvent, evt RelayStreamEvent) {
@@ -1222,7 +1223,7 @@ func ParseInlineToolCalls(text string) (cleanText string, toolCalls []ToolCall) 
 		}
 
 		toolCalls = append(toolCalls, ToolCall{
-			ID:        fmt.Sprintf("inline_%s_%d", toolName, len(toolCalls)),
+			ID:        newToolCallID(),
 			Name:      toolName,
 			Arguments: args,
 		})
@@ -1266,7 +1267,7 @@ func parseHermesToolCalls(text string) (cleanText string, toolCalls []ToolCall) 
 		inner := strings.TrimSpace(body[:close])
 		after := body[close+len(hermesToolCallClose):]
 
-		if tc, ok := parseHermesCall(inner, len(toolCalls)); ok {
+		if tc, ok := parseHermesCall(inner); ok {
 			// Drop the block from the visible text.
 			clean.WriteString(rest[:open])
 			toolCalls = append(toolCalls, tc)
@@ -1284,8 +1285,8 @@ func parseHermesToolCalls(text string) (cleanText string, toolCalls []ToolCall) 
 // parseHermesCall parses a single Hermes tool-call body — a JSON object with
 // "name" and "arguments" keys. "arguments" may be either a nested object or a
 // JSON-encoded string (both forms appear in the wild); a string is decoded one
-// level. seq disambiguates the synthetic call ID when the model omits one.
-func parseHermesCall(inner string, seq int) (ToolCall, bool) {
+// level.
+func parseHermesCall(inner string) (ToolCall, bool) {
 	var raw struct {
 		Name      string          `json:"name"`
 		Arguments json.RawMessage `json:"arguments"`
@@ -1310,7 +1311,7 @@ func parseHermesCall(inner string, seq int) (ToolCall, bool) {
 	}
 
 	return ToolCall{
-		ID:        fmt.Sprintf("hermes_%s_%d", raw.Name, seq),
+		ID:        newToolCallID(),
 		Name:      raw.Name,
 		Arguments: args,
 	}, true
@@ -1342,7 +1343,7 @@ func parseBraceMatchToolCall(text string) (cleanText string, toolCalls []ToolCal
 		return text, nil
 	}
 	candidate := text[start : end+1]
-	if tc, ok := parseHermesCall(candidate, 0); ok {
+	if tc, ok := parseHermesCall(candidate); ok {
 		return strings.TrimSpace(text[:start]), []ToolCall{tc}
 	}
 	return text, nil
