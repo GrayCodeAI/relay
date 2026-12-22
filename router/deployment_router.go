@@ -861,6 +861,10 @@ func (r *DeploymentRouter) streamWithDeployment(ctx context.Context, out chan<- 
 			return true, failure
 		}
 		if isOutputEvent(event) {
+			if !emitted {
+				// It answers again: let others in now, not when the stream ends.
+				r.getCircuitBreaker(deploymentID).Release()
+			}
 			emitted = true
 			if !flush() || !sendRouterEvent(ctx, out, event) {
 				return false, ctx.Err()

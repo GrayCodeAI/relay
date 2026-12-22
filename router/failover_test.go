@@ -205,3 +205,27 @@ func TestAPausedDeploymentIsTestedAgainAfterAnInconclusiveTest(t *testing.T) {
 		})
 	}
 }
+
+// A stream can take minutes, but its first output already shows that a paused
+// deployment works again. Other requests must not be refused until it ends.
+func TestALongStreamDoesNotKeepARecoveredDeploymentPaused(t *testing.T) {
+	breakers := NewCircuitBreakers(CircuitBreakerConfig{Threshold: 1, Cooldown: time.Nanosecond})
+	breakers.get("anthropic-direct").Failure()
+	direct := &scriptedStreamProvider{name: "direct", events: []core.RelayStreamEvent{{Type: "content", Content: "one"}}, hold: true}
+	r, err := NewDeploymentRouter(DeploymentRouterOptions{
+		Catalog: testCompiledCatalog(t), Breakers: breakers,
+		Deployments: map[string]DeploymentAdapter{"anthropic-direct": {Provider: direct}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream := startRouterStream(t, t.Context(), r)
+	for event := range stream.Events {
+		if event.Content != "" {
+			break
+		}
+	}
+	if _, err := r.Chat(t.Context(), []core.RelayMessage{{Role: "user", Content: "hi"}}, core.ChatOptions{Model: failoverModel}); err != nil {
+		t.Fatalf("while another request is being answered: %v", err)
+	}
+}

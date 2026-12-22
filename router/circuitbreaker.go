@@ -94,9 +94,9 @@ func (cb *CircuitBreaker) Success() {
 	cb.probeInFlight = false
 }
 
-// Release ends a call that said nothing about the deployment's health, such as
-// one its caller cancelled. Without it, a half-open circuit would wait for the
-// result of that call forever.
+// Release lets a half-open circuit admit another request before the result of
+// this one, which said nothing about the deployment's health because its caller
+// cancelled it, for example, or which is a stream that will take a while to end.
 func (cb *CircuitBreaker) Release() {
 	cb.mu.Lock()
 	defer cb.mu.Unlock()
