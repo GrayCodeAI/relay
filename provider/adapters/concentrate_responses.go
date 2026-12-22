@@ -277,7 +277,7 @@ func (c *ConcentrateResponsesClient) Ping(ctx context.Context) error {
 func (c *ConcentrateResponsesClient) buildRequest(messages []core.RelayMessage, opts core.ChatOptions, stream bool) (responsesRequest, error) {
 	req := responsesRequest{
 		Model:           opts.Model,
-		Input:           c.messagesToInput(messages),
+		Input:           c.messagesToInput(core.SanitizeMessages(messages)),
 		MaxOutputTokens: opts.MaxTokens,
 		Stream:          stream,
 		Metadata:        opts.Metadata,

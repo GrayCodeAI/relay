@@ -91,3 +91,17 @@ func TestEveryFormatKeepsEverySystemMessage(t *testing.T) {
 		}
 	}
 }
+
+// A session resumed after an interrupted tool call has no result for it, and
+// every provider refuses a call without one.
+func TestEveryFormatAnswersAnInterruptedToolCall(t *testing.T) {
+	messages := []core.RelayMessage{
+		{Role: "assistant", ToolUse: []core.ToolCall{{ID: "call-1", Name: "list", Arguments: map[string]any{"dir": "."}}}},
+		{Role: "user", Content: "go on"},
+	}
+	for format, body := range requestBodies(t, messages, core.ChatOptions{}) {
+		if strings.Count(body, "Tool execution was interrupted") != 1 {
+			t.Errorf("%s left the call without a result: %s", format, body)
+		}
+	}
+}
