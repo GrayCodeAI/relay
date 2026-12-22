@@ -289,7 +289,7 @@ type geminiSafetySetting struct {
 }
 
 func (c *GeminiClient) buildBody(messages []core.RelayMessage, opts core.ChatOptions) ([]byte, error) {
-	messages = core.SanitizeMessages(messages)
+	messages = withSystemPrompt(core.SanitizeMessages(messages), opts.System)
 	contents := make([]geminiContent, 0, len(messages))
 	var systemInstruction *geminiContent
 

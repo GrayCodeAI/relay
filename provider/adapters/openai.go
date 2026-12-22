@@ -187,6 +187,25 @@ func openAIToolChoice(tc *core.ToolChoiceOption) interface{} {
 	}
 }
 
+// withSystemPrompt returns messages led by the request's system prompt. An
+// existing leading system message is extended, because some OpenAI-compatible
+// servers accept only one.
+func withSystemPrompt(messages []core.RelayMessage, system string) []core.RelayMessage {
+	if system == "" {
+		return messages
+	}
+	lead := core.RelayMessage{Role: "system", Content: system}
+	if len(messages) > 0 && messages[0].Role == "system" {
+		lead, messages = messages[0], messages[1:]
+		if len(lead.ContentParts) > 0 {
+			lead.ContentParts = append([]core.ContentPart{{Type: "text", Text: system}}, lead.ContentParts...)
+		} else {
+			lead.Content = system + "\n\n" + lead.Content
+		}
+	}
+	return append([]core.RelayMessage{lead}, messages...)
+}
+
 // buildRequestBase builds an OpenAI-compatible request body.
 // When compat is non-nil, MaxTokensField and SupportsUsageInStreaming overrides are applied.
 // For providers with RequiresReasoningPassback set, the reasoning_content captured from
@@ -195,7 +214,7 @@ func openAIToolChoice(tc *core.ToolChoiceOption) interface{} {
 // it returns HTTP 400. For all other providers reasoning_content is not transmitted.
 func buildRequestBase(messages []core.RelayMessage, opts core.ChatOptions, stream bool, compat *OpenAICompatConfig) openaiRequest {
 	var msgs []map[string]interface{}
-	for _, m := range messages {
+	for _, m := range withSystemPrompt(messages, opts.System) {
 		if len(m.ToolResults) > 0 {
 			for _, tr := range m.ToolResults {
 				toolMsg := map[string]interface{}{
