@@ -148,6 +148,33 @@ func TestTheOnlyDeploymentKeepsTheClientsRetries(t *testing.T) {
 	})
 }
 
+// The last attempt can't hand over to the deployments its stage has left, so
+// the client's retries are all that keeps a brief outage from ending the request.
+func TestTheLastAttemptKeepsTheClientsRetries(t *testing.T) {
+	bothWays(t, func(t *testing.T, ask func(context.Context, *DeploymentRouter) error) {
+		every := &scripted{errs: []error{status(503)}}
+		deployments := map[string]DeploymentAdapter{}
+		stage := RoutingStage{Retries: 1}
+		for _, id := range []string{"anthropic-direct", "anthropic-vertex", "anthropic-bedrock"} {
+			deployments[id] = DeploymentAdapter{Provider: every}
+			stage.Deployments = append(stage.Deployments, DeploymentChoice{DeploymentID: id, Weight: 100})
+		}
+		r, err := NewDeploymentRouter(DeploymentRouterOptions{
+			Catalog: testCompiledCatalog(t), Deployments: deployments,
+			Routing: RoutingPolicy{Providers: map[string][]RoutingStage{"anthropic": {stage}}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ask(t.Context(), r); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(every.retries, []bool{false, true}) {
+			t.Fatalf("client retries: %v; want the first call without, the last one with", every.retries)
+		}
+	})
+}
+
 // One request tests a paused deployment. If it ends without an answer about
 // the deployment's health, the next request must be able to test it again.
 func TestAPausedDeploymentIsTestedAgainAfterAnInconclusiveTest(t *testing.T) {
