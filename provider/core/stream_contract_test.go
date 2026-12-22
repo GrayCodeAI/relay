@@ -2,7 +2,9 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -179,6 +181,65 @@ func TestOpenAIStreamReadsPastAnEmptyFinishReason(t *testing.T) {
 	}
 	if last := terminal(events); text != "one two" || last.Type != "done" || last.StopReason != "stop" {
 		t.Fatalf("text = %q, terminal event = %+v", text, last)
+	}
+}
+
+// Gemini's compatible endpoint streams every call whole and without an index,
+// so the index alone cannot tell parallel calls apart.
+func TestOpenAIStreamSeparatesCallsThatShareAnIndex(t *testing.T) {
+	const (
+		callA     = `{"id":"","type":"function","function":{"name":"read","arguments":"{\"path\":\"a\"}"}}`
+		callB     = `{"id":"","type":"function","function":{"name":"read","arguments":"{\"path\":\"b\"}"}}`
+		finished  = `{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`
+		callDelta = `{"choices":[{"delta":{"tool_calls":[%s]}}]}`
+	)
+	for name, tc := range map[string]struct {
+		deltas []string
+		want   []string
+	}{
+		"one chunk each": {deltas: []string{callA, callB}, want: []string{"a", "b"}},
+		"same chunk":     {deltas: []string{callA + "," + callB}, want: []string{"a", "b"}},
+		"fragments with ids": {
+			deltas: []string{
+				`{"id":"1","function":{"name":"read","arguments":""}}`, `{"function":{"arguments":"{\"path\":\"a\"}"}}`,
+				`{"id":"2","function":{"name":"read","arguments":""}}`, `{"function":{"arguments":"{\"path\":\"b\"}"}}`,
+			},
+			want: []string{"a", "b"},
+		},
+		// One call: servers that repeat the name, or that send a new id with
+		// every fragment.
+		"repeated name": {
+			deltas: []string{
+				`{"id":"1","function":{"name":"read","arguments":"{\"path\":"}}`,
+				`{"id":"1","function":{"name":"read","arguments":"\"a\"}"}}`,
+				`{"id":"1","function":{"name":"read","arguments":""}}`,
+			},
+			want: []string{"a"},
+		},
+		"changing id": {
+			deltas: []string{
+				`{"id":"1","function":{"name":"read","arguments":"{\"path\":"}}`,
+				`{"id":"2","function":{"arguments":"\"a\"}"}}`,
+			},
+			want: []string{"a"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var payloads []string
+			for _, delta := range tc.deltas {
+				payloads = append(payloads, fmt.Sprintf(callDelta, delta))
+			}
+			var got []string
+			for _, ev := range collectStream(t, ProcessOpenAIStream, append(payloads, finished)...) {
+				if ev.Type == "tool_call" {
+					path, _ := ev.ToolCall.Arguments["path"].(string)
+					got = append(got, path)
+				}
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("calls = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

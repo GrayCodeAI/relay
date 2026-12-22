@@ -914,12 +914,15 @@ func ProcessOpenAIStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEvent,
 	go func() {
 		defer close(ch)
 
-		// Accumulate tool calls by index
+		// Accumulate tool calls by index. tools keeps every call in order of
+		// arrival; open is the call that fragments of an index belong to.
 		type toolAccum struct {
+			index    int
 			id, name string
 			argsBuf  strings.Builder
 		}
-		tools := make(map[int]*toolAccum)
+		var tools []*toolAccum
+		open := make(map[int]*toolAccum)
 		toolsEmitted := false
 		var splitter thinkSplitter
 
@@ -939,14 +942,9 @@ func ProcessOpenAIStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEvent,
 			}
 			toolsEmitted = true
 			// Sort by index so tool calls are emitted in the order the
-			// model produced them, not in random map-iteration order.
-			indices := make([]int, 0, len(tools))
-			for idx := range tools {
-				indices = append(indices, idx)
-			}
-			sort.Ints(indices)
-			for _, idx := range indices {
-				t := tools[idx]
+			// model produced them.
+			sort.SliceStable(tools, func(i, j int) bool { return tools[i].index < tools[j].index })
+			for _, t := range tools {
 				args := map[string]interface{}{}
 				raw := strings.TrimSpace(t.argsBuf.String())
 				if raw == "" {
@@ -1100,10 +1098,16 @@ func ProcessOpenAIStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEvent,
 						ttftMs = int(time.Since(start) / time.Millisecond)
 						Emit(ctx, ch, RelayStreamEvent{Type: "ttft", TTFT: ttftMs})
 					}
-					t, ok := tools[tc.Index]
-					if !ok {
-						t = &toolAccum{}
-						tools[tc.Index] = t
+					t := open[tc.Index]
+					// Gemini's compatible endpoint sends parallel calls without
+					// an index. Such a call begins with its name, and either a
+					// new id or arguments although the last ones are complete.
+					if t == nil || tc.Function.Name != "" &&
+						(tc.ID != "" && t.id != "" && tc.ID != t.id ||
+							strings.TrimSpace(tc.Function.Arguments) != "" && json.Valid([]byte(t.argsBuf.String()))) {
+						t = &toolAccum{index: tc.Index}
+						tools = append(tools, t)
+						open[tc.Index] = t
 					}
 					if tc.ID != "" {
 						t.id = tc.ID
