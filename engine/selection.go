@@ -17,6 +17,10 @@ func NormalizeProviderID(providerID string) string {
 
 // EffectiveSelection resolves persisted state plus optional host overrides
 // using this Engine's injected catalog, provider config, and credential store.
+//
+// A saved provider that isn't configured is replaced by a configured one, and
+// Selection.ReplacedProvider names it. A private one (local, or one of the
+// host's CustomGateways) never is: its prompts were not meant for anyone else.
 func (e *Engine) EffectiveSelection(ctx context.Context, opts SelectionOptions) Selection {
 	ctx = nonNilContext(ctx)
 	active := e.ActiveSelection(ctx)
@@ -55,7 +59,9 @@ func (e *Engine) EffectiveSelection(ctx context.Context, opts SelectionOptions) 
 	if provider == "" && hasConfigured {
 		provider = preferredConfiguredGateway(gateways, configured)
 	}
-	if provider != "" && hasConfigured && !configured[provider] && !hasProviderOverride {
+	replaced := ""
+	if provider != "" && hasConfigured && !configured[provider] && !hasProviderOverride && !e.isPrivateProvider(provider) {
+		replaced = provider
 		provider = preferredConfiguredGateway(gateways, configured)
 		model = ""
 	}
@@ -80,6 +86,7 @@ func (e *Engine) EffectiveSelection(ctx context.Context, opts SelectionOptions) 
 		Provider: provider, Model: model,
 		HasConfiguredDeployment: hasConfigured,
 		DeploymentRouting:       routing,
+		ReplacedProvider:        replaced,
 	}
 }
 

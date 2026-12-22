@@ -103,3 +103,30 @@ func TestResolveChatTransport_DirectOpenAISingleProvider(t *testing.T) {
 		t.Fatal("expected deployment routing disabled")
 	}
 }
+
+func TestLocalSelectionIsNeitherForgottenNorReplaced(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("RELAY_CONFIG_DIR", dir)
+	saved := `{"active_provider":"ollama","active_model":"my-local-model"}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "provider.json"), []byte(saved), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := &credentials.MapStore{}
+	credentials.SetDefaultStore(store)
+	t.Cleanup(func() { credentials.SetDefaultStore(nil) })
+	ctx := context.Background()
+	if err := store.Set(ctx, credentials.AccountForEnv("OPENAI_API_KEY"), "sk-openai-test"); err != nil {
+		t.Fatal(err)
+	}
+
+	transport, err := ResolveChatTransport(ctx, ChatTransportOpts{Selection: SelectionOpts{DeploymentRoutingOverride: boolPtr(true)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if transport.Selection.Provider != "ollama" || transport.Selection.DeploymentRouting {
+		t.Fatalf("the local provider was replaced: %+v", transport.Selection)
+	}
+	if got := ActiveProvider(ctx); got != "ollama" {
+		t.Fatalf("the saved provider is now %q", got)
+	}
+}

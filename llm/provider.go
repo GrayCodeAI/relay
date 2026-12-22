@@ -263,6 +263,9 @@ type Selection struct {
 	Model                   string `json:"model"`
 	HasConfiguredDeployment bool   `json:"has_configured_deployment"`
 	DeploymentRouting       bool   `json:"deployment_routing"`
+	// ReplacedProvider is the saved provider Provider stands in for, because
+	// it is not configured. Empty when nothing was replaced.
+	ReplacedProvider string `json:"replaced_provider,omitempty"`
 }
 
 // SelectionOptions controls effective-selection resolution.

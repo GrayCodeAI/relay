@@ -193,6 +193,10 @@ func SyncSelectionWithCredentials(ctx context.Context) {
 }
 
 func syncSelectionWithCredentials(ctx context.Context, state *selectionRuntimeState) {
+	// Forgetting a local provider would send its prompts to the next one found.
+	if isLocalProvider(ActiveProvider(ctx)) {
+		return
+	}
 	if !state.hasAnyConfiguredDeployment() {
 		if strings.TrimSpace(ActiveModel(ctx)) != "" || strings.TrimSpace(ActiveProvider(ctx)) != "" {
 			_ = ClearActiveSelection(ctx)
@@ -206,6 +210,13 @@ func syncSelectionWithCredentials(ctx context.Context, state *selectionRuntimeSt
 	if !providerConfiguredWithState(state, gateway) {
 		_ = ClearActiveSelection(ctx)
 	}
+}
+
+// isLocalProvider reports whether provider runs on the user's own machine, so
+// that its prompts must never move to another one.
+func isLocalProvider(provider string) bool {
+	spec, ok := registry.SpecByProviderID(normalizeRuntimeProviderID(provider))
+	return ok && spec.IsLocal
 }
 
 // EffectiveSelection resolves the provider/model that chat should use after
@@ -247,7 +258,7 @@ func EffectiveSelection(ctx context.Context, opts SelectionOpts) SelectionState 
 		return state
 	}
 
-	if provider != "" && !providerConfiguredWithState(stateCache, provider) {
+	if provider != "" && !isLocalProvider(provider) && !providerConfiguredWithState(stateCache, provider) {
 		if detected := normalizeRuntimeProviderID(client.DetectProvider()); detected != "" && providerConfiguredWithState(stateCache, detected) {
 			provider = detected
 			model = ""

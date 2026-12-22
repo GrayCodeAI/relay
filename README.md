@@ -128,6 +128,8 @@ and the [feature-oriented architecture](docs/architecture/FEATURE-MONOREPO.md).
 
 Automatically detects and routes to the right provider based on environment variables, config files, or explicit selection. With adaptive routing enabled (`engine.Options.AdaptiveRouting`), Relay scores live deployments using EWMA time-to-first-token (TTFT), error rates, prompt-cache hit ratios, and cost-per-1k-tokens while keeping all metrics available through `(*Engine).CacheTelemetry()` and `(*Engine).RouteTelemetry()`.
 
+A selected local provider (Ollama) or custom gateway is never swapped for another one: if it can't serve a request, the request fails. A cloud provider that isn't configured may be; `EffectiveSelection` then names it in `ReplacedProvider`.
+
 ### Model Resolution
 
 Maps abstract tiers (opus/sonnet/haiku) to concrete model IDs per provider. Ships with an embedded catalog of pricing, context windows, and capabilities.
