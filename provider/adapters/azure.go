@@ -93,9 +93,12 @@ func (c *AzureClient) Chat(ctx context.Context, messages []core.RelayMessage, op
 		return nil, core.FormatAPIError("azure", "chat", resp.StatusCode, requestID, detail, readErr)
 	}
 
-	var or openaiResponse
+	var or openaiReply
 	if err := json.NewDecoder(resp.Body).Decode(&or); err != nil {
 		return nil, fmt.Errorf("relay: azure decode failed: %w", err)
+	}
+	if err := or.failure("azure", requestID); err != nil {
+		return nil, err
 	}
 
 	result := &core.RelayResponse{FinishReason: "unknown", RequestID: requestID}

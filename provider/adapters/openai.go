@@ -156,6 +156,41 @@ type openaiResponse struct {
 	} `json:"usage"`
 }
 
+// openaiReply is a response as received, with the errors a provider may report
+// in it although it answered HTTP 200.
+type openaiReply struct {
+	openaiResponse
+	reported struct {
+		Error   json.RawMessage `json:"error"`
+		Choices []struct {
+			Error json.RawMessage `json:"error"`
+		} `json:"choices"`
+	}
+}
+
+func (r *openaiReply) UnmarshalJSON(data []byte) error {
+	if err := json.Unmarshal(data, &r.openaiResponse); err != nil {
+		return err
+	}
+	return json.Unmarshal(data, &r.reported)
+}
+
+// failure returns the error that the provider reports for the whole response,
+// for its choice, or as a finish reason.
+func (r openaiReply) failure(provider, requestID string) error {
+	err := core.InBandError(provider, "chat", requestID, r.reported.Error)
+	if err != nil || len(r.Choices) == 0 {
+		return err
+	}
+	if err := core.InBandError(provider, "chat", requestID, r.reported.Choices[0].Error); err != nil {
+		return err
+	}
+	if message := core.BrokenOff(r.Choices[0].FinishReason); message != "" {
+		return core.FormatAPIError(provider, "chat", http.StatusBadGateway, requestID, core.ProviderErrorDetail{Message: message}, nil)
+	}
+	return nil
+}
+
 // callArguments returns the arguments of a call to replay. Providers accept
 // only an object, and nil would be sent as null.
 func callArguments(call core.ToolCall) map[string]interface{} {
@@ -541,9 +576,12 @@ func (c *OpenAIClient) Chat(ctx context.Context, messages []core.RelayMessage, o
 		return nil, core.FormatAPIError(c.providerName, "chat", resp.StatusCode, requestID, detail, readErr)
 	}
 
-	var or openaiResponse
+	var or openaiReply
 	if err := json.NewDecoder(resp.Body).Decode(&or); err != nil {
 		return nil, fmt.Errorf("relay: failed to decode %s response: %w", c.providerName, err)
+	}
+	if err := or.failure(c.providerName, requestID); err != nil {
+		return nil, err
 	}
 
 	result := &core.RelayResponse{FinishReason: "unknown", RequestID: requestID}

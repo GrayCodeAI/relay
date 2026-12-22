@@ -132,6 +132,24 @@ func TestOpenAIStreamReportsInBandErrors(t *testing.T) {
 	}
 }
 
+// OpenRouter puts the error next to the partial text or in the choice, and
+// DeepSeek only gives a finish reason. The partial text is not the answer.
+func TestOpenAIStreamReportsAnAnswerBrokenOff(t *testing.T) {
+	for name, tc := range map[string]struct{ payload, want string }{
+		"choice error":    {`{"choices":[{"delta":{"content":""},"finish_reason":"error","error":{"code":502,"message":"upstream is gone"}}]}`, "upstream is gone"},
+		"finish reason":   {`{"choices":[{"delta":{},"finish_reason":"error"}]}`, "error"},
+		"out of capacity": {`{"choices":[{"delta":{},"finish_reason":"insufficient_system_resource"}]}`, "insufficient_system_resource"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			events := collectStream(t, ProcessOpenAIStream,
+				`{"choices":[{"delta":{"content":"partial"},"finish_reason":null}]}`, tc.payload, `[DONE]`)
+			if last := terminal(events); last.Type != "error" || !strings.Contains(last.Error, tc.want) {
+				t.Fatalf("terminal event = %+v", last)
+			}
+		})
+	}
+}
+
 func TestOpenAIStreamIgnoresNullError(t *testing.T) {
 	events := collectStream(t, ProcessOpenAIStream,
 		`{"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}],"error":null}`, `[DONE]`)

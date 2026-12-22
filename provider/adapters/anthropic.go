@@ -251,6 +251,7 @@ type anthropicResponse struct {
 			ThinkingTokens int `json:"thinking_tokens"`
 		} `json:"output_tokens_details"`
 	} `json:"usage"`
+	Error json.RawMessage `json:"error,omitempty"`
 }
 
 // ParseAnthropicResponse converts a parsed Anthropic Messages API
@@ -605,6 +606,9 @@ func (c *AnthropicClient) Chat(ctx context.Context, messages []core.RelayMessage
 	var ar anthropicResponse
 	if err := json.NewDecoder(resp.Body).Decode(&ar); err != nil {
 		return nil, fmt.Errorf("relay: failed to decode anthropic response: %w", err)
+	}
+	if err := core.InBandError("anthropic", "chat", requestID, ar.Error); err != nil {
+		return nil, err
 	}
 
 	relayResp := ParseAnthropicResponse(ar, requestID, orgID)

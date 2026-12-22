@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/GrayCodeAI/relay/types"
@@ -55,6 +56,63 @@ func ParseProviderError(body io.ReadCloser) (ProviderErrorDetail, error) {
 		d.Code = rawToString(nested.Error.Code)
 	}
 	return d, nil
+}
+
+// InBandError returns the failure that a provider reports in the error field of
+// a response sent with HTTP 200, or nil when raw holds none. Its status is the
+// reported code if that is an HTTP error, else 502: the provider failed after
+// it had accepted the request.
+func InBandError(provider, op, requestID string, raw json.RawMessage) error {
+	message := inBandErrorMessage(raw)
+	if message == "" {
+		return nil
+	}
+	var field struct {
+		Type string          `json:"type"`
+		Code json.RawMessage `json:"code"`
+	}
+	_ = json.Unmarshal(raw, &field)
+	status, err := strconv.Atoi(rawToString(field.Code))
+	if err != nil || status < 400 || status > 599 {
+		status = http.StatusBadGateway
+	}
+	return FormatAPIError(provider, op, status, requestID, ProviderErrorDetail{Message: message, Type: field.Type}, nil)
+}
+
+// inBandErrorMessage returns the message in the error field of a response, or
+// "" when raw carries no error.
+func inBandErrorMessage(raw json.RawMessage) string {
+	text := strings.TrimSpace(string(raw))
+	switch text {
+	case "", "null", "{}", `""`:
+		return ""
+	}
+	var object struct {
+		Message string `json:"message"`
+		Code    any    `json:"code"`
+	}
+	if json.Unmarshal(raw, &object) == nil && object.Message != "" {
+		if object.Code != nil {
+			return fmt.Sprintf("%s (code %v)", object.Message, object.Code)
+		}
+		return object.Message
+	}
+	var message string
+	if json.Unmarshal(raw, &message) == nil && message != "" {
+		return message
+	}
+	return text
+}
+
+// BrokenOff returns a message when a finish reason says that the provider gave
+// up in the middle of the answer: "error" (OpenRouter, Mistral),
+// "insufficient_system_resource" and "aborted" (DeepSeek).
+func BrokenOff(finishReason string) string {
+	switch finishReason {
+	case "error", "insufficient_system_resource", "aborted":
+		return "the provider broke off the answer: " + finishReason
+	}
+	return ""
 }
 
 // rawToString renders a JSON code field that may be a quoted string or a bare

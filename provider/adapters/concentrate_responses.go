@@ -201,6 +201,13 @@ func (c *ConcentrateResponsesClient) Chat(ctx context.Context, messages []core.R
 	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
 		return nil, fmt.Errorf("concentrate: decode response: %w", err)
 	}
+	if apiResp.Status == "failed" || apiResp.Error != nil {
+		detail := core.ProviderErrorDetail{Message: "response failed"}
+		if apiResp.Error != nil {
+			detail.Message, detail.Code = apiResp.Error.Message, apiResp.Error.Code
+		}
+		return nil, core.FormatAPIError("concentrate", "chat", http.StatusBadGateway, requestID, detail, nil)
+	}
 
 	return c.toRelayResponse(apiResp), nil
 }

@@ -102,6 +102,9 @@ func (c *BedrockClient) Chat(ctx context.Context, messages []core.RelayMessage, 
 	if err := json.NewDecoder(resp.Body).Decode(&ar); err != nil {
 		return nil, fmt.Errorf("relay: bedrock decode failed: %w", err)
 	}
+	if err := core.InBandError("bedrock", "chat", resp.Header.Get("X-Amzn-Requestid"), ar.Error); err != nil {
+		return nil, err
+	}
 	relayResp := ParseAnthropicResponse(ar, resp.Header.Get("X-Amzn-Requestid"), "")
 
 	if err := core.ApplyGuardrails(ctx, relayResp, c.guardrails); err != nil {

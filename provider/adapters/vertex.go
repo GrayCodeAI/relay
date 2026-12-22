@@ -89,6 +89,9 @@ func (c *VertexClient) Chat(ctx context.Context, messages []core.RelayMessage, o
 	if err := json.NewDecoder(resp.Body).Decode(&ar); err != nil {
 		return nil, fmt.Errorf("relay: vertex decode failed: %w", err)
 	}
+	if err := core.InBandError("vertex", "chat", requestID, ar.Error); err != nil {
+		return nil, err
+	}
 
 	relayResp := ParseAnthropicResponse(ar, requestID, "")
 

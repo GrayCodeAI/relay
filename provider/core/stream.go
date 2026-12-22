@@ -779,7 +779,8 @@ type openaiStreamChoice struct {
 			} `json:"function"`
 		} `json:"tool_calls,omitempty"`
 	} `json:"delta"`
-	FinishReason *string `json:"finish_reason"`
+	FinishReason *string         `json:"finish_reason"`
+	Error        json.RawMessage `json:"error,omitempty"`
 }
 
 type openaiStreamPayload struct {
@@ -800,28 +801,18 @@ type openaiStreamPayload struct {
 	Error json.RawMessage `json:"error,omitempty"`
 }
 
-// openAIStreamErrorMessage returns the message of an in-band error payload,
-// or "" when raw carries no error.
-func openAIStreamErrorMessage(raw json.RawMessage) string {
-	text := strings.TrimSpace(string(raw))
-	if text == "" || text == "null" {
-		return ""
-	}
-	var object struct {
-		Message string `json:"message"`
-		Code    any    `json:"code"`
-	}
-	if json.Unmarshal(raw, &object) == nil && object.Message != "" {
-		if object.Code != nil {
-			return fmt.Sprintf("%s (code %v)", object.Message, object.Code)
+// failure returns the message of a failure reported in the event, or "". It is
+// in the event itself, in its choice, or only in the finish reason.
+func (p openaiStreamPayload) failure() string {
+	message := inBandErrorMessage(p.Error)
+	if message == "" && len(p.Choices) > 0 {
+		choice := p.Choices[0]
+		message = inBandErrorMessage(choice.Error)
+		if message == "" && choice.FinishReason != nil {
+			message = BrokenOff(*choice.FinishReason)
 		}
-		return object.Message
 	}
-	var message string
-	if json.Unmarshal(raw, &message) == nil && message != "" {
-		return message
-	}
-	return text
+	return message
 }
 
 // openAIUsageGrace bounds the wait for the usage chunk, which OpenAI sends
@@ -1021,7 +1012,7 @@ func ProcessOpenAIStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEvent,
 					logger.Debug("failed to parse openai event", "error", err)
 					continue
 				}
-				if message := openAIStreamErrorMessage(oe.Error); message != "" && !finished {
+				if message := oe.failure(); message != "" && !finished {
 					Emit(ctx, ch, RelayStreamEvent{Type: "error", Error: message})
 					return
 				}
