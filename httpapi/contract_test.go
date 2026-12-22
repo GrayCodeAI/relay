@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -484,4 +485,38 @@ func TestGatewayStreamsThroughTheEngine(t *testing.T) {
 			t.Fatal("the provider request outlived the client")
 		}
 	})
+}
+
+// A tool loop: the provider must get each result once, tied to its call.
+func TestToolResultsReachTheProviderOnce(t *testing.T) {
+	var sent struct {
+		Messages []struct {
+			Role       string `json:"role"`
+			Content    string `json:"content"`
+			ToolCallID string `json:"tool_call_id"`
+		} `json:"messages"`
+	}
+	h := upstream(t, func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
+			t.Error(err)
+		}
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"done"},"finish_reason":"stop"}]}`)
+	})
+	rec := post(t, h, "/v1/chat/completions", `{"model":"fake-model","messages":[
+		{"role":"user","content":"look both up"},
+		{"role":"assistant","content":null,"tool_calls":[
+			{"id":"c1","type":"function","function":{"name":"a","arguments":"{}"}},
+			{"id":"c2","type":"function","function":{"name":"b","arguments":"{}"}}]},
+		{"role":"tool","tool_call_id":"c1","content":"first result"},
+		{"role":"tool","tool_call_id":"c2","content":"second result"}]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body)
+	}
+	var results []string
+	for _, m := range sent.Messages[2:] {
+		results = append(results, m.Role+" "+m.ToolCallID+" "+m.Content)
+	}
+	if want := []string{"tool c1 first result", "tool c2 second result"}; !slices.Equal(results, want) {
+		t.Fatalf("the provider got %q, want %q", results, want)
+	}
 }

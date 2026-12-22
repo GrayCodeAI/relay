@@ -271,10 +271,10 @@ func toEngineMessage(m openAIMessage) (engine.Message, error) {
 			if part.Type != "text" {
 				return engine.Message{}, fmt.Errorf("a tool message cannot contain %s parts", part.Type)
 			}
-			msg.Content += part.Text
+			text += part.Text
 		}
-		msg.ContentParts = nil
-		msg.ToolResults = []engine.ToolResult{{ToolUseID: m.ToolCallID, Content: msg.Content}}
+		// The engine's vocabulary has no tool role: a user turn carries results.
+		return engine.Message{Role: "user", ToolResults: []engine.ToolResult{{ToolUseID: m.ToolCallID, Content: text}}}, nil
 	}
 	for _, call := range m.ToolCalls {
 		args, err := parseArguments(call.Function.Arguments)
