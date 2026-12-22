@@ -86,6 +86,16 @@ func ResolveOpenAIBase(plan Plan, region Region, override string) (string, error
 	}
 }
 
+// CustomBase returns base unless it is one of Z.AI's own OpenAI-compatible
+// addresses, which follow the region.
+func CustomBase(base string) string {
+	switch strings.TrimRight(strings.TrimSpace(base), "/") {
+	case GeneralInternationalOpenAIBase, CodingInternationalOpenAIBase, GeneralChinaOpenAIBase, CodingChinaOpenAIBase:
+		return ""
+	}
+	return base
+}
+
 // Anthropic-compatible bases (fallback for /v1/messages protocol).
 const (
 	InternationalAnthropicBase = "https://api.z.ai/api/anthropic"

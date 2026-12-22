@@ -193,12 +193,12 @@ func (e *Engine) SetGatewayRegion(ctx context.Context, providerID, value string)
 		}
 		if providerID == "zai_coding" {
 			cfg.ZAICodingRegion = string(region)
-			if base, err := zai.ResolveOpenAIBase(zai.PlanCoding, region, cfg.ZAICodingBaseURL); err == nil {
+			if base, err := zai.ResolveOpenAIBase(zai.PlanCoding, region, zai.CustomBase(cfg.ZAICodingBaseURL)); err == nil {
 				cfg.ZAICodingBaseURL = base
 			}
 		} else {
 			cfg.ZAIRegion = string(region)
-			if base, err := zai.ResolveOpenAIBase(zai.PlanGeneral, region, cfg.ZAIBaseURL); err == nil {
+			if base, err := zai.ResolveOpenAIBase(zai.PlanGeneral, region, zai.CustomBase(cfg.ZAIBaseURL)); err == nil {
 				cfg.ZAIBaseURL = base
 			}
 		}
