@@ -11,11 +11,12 @@ import (
 	"time"
 
 	"github.com/GrayCodeAI/relay/credentials"
+	"github.com/GrayCodeAI/relay/internal/probehttp"
 	"github.com/GrayCodeAI/relay/provider/core"
 )
 
 const (
-	anthropicCompactionURL     = "https://api.anthropic.com/v1/messages"
+	anthropicCompactionBase    = "https://api.anthropic.com"
 	anthropicCompactionBeta    = "compact-2026-01-12"
 	anthropicCompactionEdit    = "compact_20260112"
 	anthropicMinCompactTrigger = 50_000
@@ -29,6 +30,8 @@ type NativeCompactionOpts struct {
 	ContextWindow   int
 	ThresholdPct    int
 	MaxOutputTokens int
+	// BaseURL is the user's own Anthropic address, empty for the official one.
+	BaseURL string
 }
 
 // NativeCompactionResult is provider-neutral output from native compaction.
@@ -97,7 +100,11 @@ func CompactNativeConversationWithStore(ctx context.Context, opts NativeCompacti
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, anthropicCompactionURL, bytes.NewReader(raw))
+	base := opts.BaseURL
+	if base == "" {
+		base = anthropicCompactionBase
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, probehttp.JoinURL(base, "/v1/messages"), bytes.NewReader(raw))
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +113,7 @@ func CompactNativeConversationWithStore(ctx context.Context, opts NativeCompacti
 	req.Header.Set("Anthropic-Version", "2023-06-01")
 	req.Header.Set("Anthropic-Beta", anthropicCompactionBeta)
 
-	httpClient := &http.Client{Timeout: 120 * time.Second}
+	httpClient := &http.Client{Timeout: 120 * time.Second, CheckRedirect: probehttp.DropKeysOnRedirect}
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		return nil, err
