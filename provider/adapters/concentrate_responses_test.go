@@ -273,6 +273,48 @@ func TestConcentrateResponsesClient_StreamTextUsageAndDone(t *testing.T) {
 	}
 }
 
+// The engine continues, and hosts report, an answer that was cut off only when
+// they recognize the reason; the Responses API has its own word for it.
+func TestConcentrateResponsesClient_CutOffAnswerIsNotComplete(t *testing.T) {
+	t.Parallel()
+	const incomplete = `{"id":"r","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},` +
+		`"output":[{"type":"message","content":[{"type":"output_text","text":"half an ans"}]}]}`
+	client := NewConcentrateResponsesClient("cn-key", "https://api.concentrate.ai/v1")
+	client.httpClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		var body struct{ Stream bool }
+		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+			return nil, err
+		}
+		answer, contentType := incomplete, "application/json"
+		if body.Stream {
+			contentType = "text/event-stream"
+			answer = `data: {"type":"response.output_text.delta","delta":"half an ans"}` + "\n\n" +
+				`data: {"type":"response.incomplete","response":` + incomplete + "}\n\n"
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {contentType}}, Body: io.NopCloser(strings.NewReader(answer))}, nil
+	})}
+	ask := []core.RelayMessage{{Role: "user", Content: "hi"}}
+
+	resp, err := client.Chat(t.Context(), ask, core.ChatOptions{Model: "gpt-5"})
+	if err != nil || resp.FinishReason != "length" {
+		t.Errorf("chat: %+v, %v; want the finish reason length", resp, err)
+	}
+	stream, err := client.StreamChat(t.Context(), ask, core.ChatOptions{Model: "gpt-5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	var stop string
+	for event := range stream.Events {
+		if event.Type == "done" {
+			stop = event.StopReason
+		}
+	}
+	if stop != "length" {
+		t.Errorf("stream: stop reason = %q, want length", stop)
+	}
+}
+
 func TestConcentrateResponsesClient_StreamToolCall(t *testing.T) {
 	t.Parallel()
 	stream := strings.Join([]string{

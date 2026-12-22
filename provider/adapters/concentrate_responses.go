@@ -524,6 +524,9 @@ func (c *ConcentrateResponsesClient) extractOutputText(output []outputItem) stri
 
 func concentrateFinishReason(resp responsesResponse) string {
 	if resp.IncompleteDetails != nil && resp.IncompleteDetails.Reason != "" {
+		if resp.IncompleteDetails.Reason == "max_output_tokens" {
+			return "length"
+		}
 		return resp.IncompleteDetails.Reason
 	}
 	for _, item := range resp.Output {
