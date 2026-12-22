@@ -519,6 +519,15 @@ func (c *AnthropicClient) buildAnthropicRequest(ctx context.Context, messages []
 		tools := ConvertToAnthropicTools(opts.Tools)
 		cachedReq := buildAnthropicCachedRequest(allMessages, opts.Model, maxTokens, opts.Temperature, stream, tools,
 			thinking, resolveToolChoice(opts.ToolChoice), opts.TopP, opts.TopK, opts.StopSequences)
+		if metadata := resolveMetadata(opts); metadata != nil {
+			cachedReq["metadata"] = metadata
+		}
+		if opts.ServiceTier != "" {
+			cachedReq["service_tier"] = opts.ServiceTier
+		}
+		if outputConfig := resolveOutputConfig(opts); outputConfig != nil {
+			cachedReq["output_config"] = outputConfig
+		}
 		var err error
 		body, err = json.Marshal(cachedReq)
 		if err != nil {

@@ -2,8 +2,11 @@ package adapters
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -125,6 +128,32 @@ func TestEveryFormatSendsPicturesReturnedByTools(t *testing.T) {
 			t.Errorf("%s dropped the picture: %s", format, body)
 		} else if picture < strings.Index(body, "second result") {
 			t.Errorf("%s put the picture between the results: %s", format, body)
+		}
+	}
+}
+
+// Prompt caching is an optimization. It must not change what is asked.
+func TestAnthropicCachingKeepsEveryOption(t *testing.T) {
+	temperature, topP, topK := 0.5, 0.9, 7
+	bodies := requestBodies(t, []core.RelayMessage{{Role: "user", Content: "question"}}, core.ChatOptions{
+		System: "be careful", MaxTokens: 100, Temperature: &temperature, TopP: &topP, TopK: &topK,
+		StopSequences: []string{"END"}, OutputSchema: `{"type":"object","properties":{"answer":{"type":"string"}}}`,
+		ServiceTier: "standard_only", MetadataUserID: "user-1",
+		Tools: []core.RelayTool{{Name: "list", Parameters: map[string]any{"type": "object"}}}, ToolChoice: &core.ToolChoiceOption{Type: "any"},
+	})
+	var plain, cached map[string]any
+	if err := errors.Join(json.Unmarshal([]byte(bodies["anthropic"]), &plain), json.Unmarshal([]byte(bodies["anthropic cached"]), &cached)); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range plain {
+		got, ok := cached[key]
+		if !ok {
+			t.Errorf("caching drops %q = %v", key, want)
+			continue
+		}
+		// Caching turns these into blocks with a cache_control field.
+		if key != "system" && key != "messages" && key != "tools" && !reflect.DeepEqual(got, want) {
+			t.Errorf("caching changes %q from %v to %v", key, want, got)
 		}
 	}
 }
