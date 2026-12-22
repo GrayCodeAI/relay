@@ -27,19 +27,19 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@a26fb141cd2a63a4d1b99b8bd15c996b48ed91e # v6.2.0
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
           python-version: "3.12"
       - name: Verify SDK version matches tag
         run: |
-          python3 - <<'PY'
+          python3 - "$GITHUB_REF_NAME" <<'PY'
           import re, sys
           tag = sys.argv[1]
           text = open("sdk/python/pyproject.toml").read()
           m = re.search(r'^version\s*=\s*"([^"]+)"', text, re.M)
           if not m or m.group(1) != tag[1:]:
               sys.exit(f"sdk/python version {m.group(1) if m else None} != tag {tag}")
-          PY "$GITHUB_REF_NAME"
+          PY
       - name: Build wheel and sdist
         working-directory: sdk/python
         run: |
