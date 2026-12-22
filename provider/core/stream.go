@@ -1116,7 +1116,8 @@ func ProcessOpenAIStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEvent,
 					}
 				}
 
-				if choice.FinishReason != nil {
+				// Some compatible servers send "" instead of null until the end.
+				if choice.FinishReason != nil && *choice.FinishReason != "" {
 					finishReason = *choice.FinishReason
 					if oe.Usage != nil {
 						finish(finishReason)

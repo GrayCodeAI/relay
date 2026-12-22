@@ -166,6 +166,22 @@ func TestOpenAIStreamBoundsTheWaitForUsage(t *testing.T) {
 	})
 }
 
+// Some compatible servers send "finish_reason": "" instead of null while the
+// answer is still being written.
+func TestOpenAIStreamReadsPastAnEmptyFinishReason(t *testing.T) {
+	events := collectStream(t, ProcessOpenAIStream,
+		`{"choices":[{"delta":{"content":"one "},"finish_reason":""}]}`,
+		`{"choices":[{"delta":{"content":"two"},"finish_reason":""}]}`,
+		`{"choices":[{"delta":{},"finish_reason":"stop"}]}`, `[DONE]`)
+	var text string
+	for _, ev := range events {
+		text += ev.Content
+	}
+	if last := terminal(events); text != "one two" || last.Type != "done" || last.StopReason != "stop" {
+		t.Fatalf("text = %q, terminal event = %+v", text, last)
+	}
+}
+
 func TestStreamsReportCachedAndReasoningTokens(t *testing.T) {
 	var usage *RelayUsage
 	for _, ev := range collectStream(t, ProcessOpenAIStream,
