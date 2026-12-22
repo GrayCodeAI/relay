@@ -19,8 +19,8 @@ import (
 
 const sharedModel = "openai/gpt-4o"
 
-// routingFixture is openai/gpt-4o served by two fake providers: OpenAI, and
-// OpenRouter once configured.
+// routingFixture is openai/gpt-4o served by fake providers: OpenAI, and
+// OpenRouter and Azure once configured.
 type routingFixture struct {
 	seed    catalog.Catalog
 	config  config.ProviderConfig
@@ -42,7 +42,7 @@ func newRoutingFixture(t *testing.T) *routingFixture {
 		NativeModelID: sharedModel, Pricing: catalog.Pricing{Status: catalog.PricingUnknown},
 	})
 	f.config = config.ProviderConfig{ActiveProvider: "openai", ActiveModel: sharedModel, Deployments: map[string]config.DeploymentConfig{}}
-	for _, id := range []string{"openai-direct", "openrouter"} {
+	for _, id := range []string{"openai-direct", "openrouter", "openai-azure"} {
 		fake := &fakeDeployment{}
 		fake.status.Store(http.StatusOK)
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -60,8 +60,12 @@ func newRoutingFixture(t *testing.T) *routingFixture {
 }
 
 func (f *routingFixture) configure(deployment string) {
-	env := map[string]string{"openai-direct": "OPENAI_API_KEY", "openrouter": "OPENROUTER_API_KEY"}[deployment]
+	env := map[string]string{"openai-direct": "OPENAI_API_KEY", "openrouter": "OPENROUTER_API_KEY", "openai-azure": "AZURE_OPENAI_API_KEY"}[deployment]
 	f.secrets[env] = "synthetic-secret-1234567890"
+	if deployment == "openai-azure" {
+		f.config.Deployments[deployment] = config.DeploymentConfig{Endpoint: f.servers[deployment].url, ModelMappings: map[string]string{sharedModel: "my-gpt-4o"}}
+		return
+	}
 	f.config.Deployments[deployment] = config.DeploymentConfig{BaseURL: f.servers[deployment].url}
 }
 
@@ -133,6 +137,27 @@ func TestTheReportedProviderIsTheOneThatServed(t *testing.T) {
 	}
 	if resp.Route.Provider != "openai" || resp.Route.DeploymentID != "openai-direct" || resp.Route.Attempts != 2 {
 		t.Fatalf("OpenAI answered after OpenRouter ran out of credit, but the route says %+v", resp.Route)
+	}
+}
+
+// The catalog files Azure's deployment under OpenAI, but a user chooses "azure".
+func TestTheChosenCloudPlatformServesTheRequest(t *testing.T) {
+	for saved, want := range map[string]string{"azure": "openai-azure", "openai": "openai-direct"} {
+		t.Run(saved, func(t *testing.T) {
+			f := newRoutingFixture(t)
+			f.configure("openai-azure")
+			f.config.ActiveProvider = saved
+			eng := f.engine(t, Options{})
+			for range 10 {
+				resp, err := ask(eng, Preference{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if resp.Route.DeploymentID != want || resp.Route.Provider != saved {
+					t.Fatalf("%s was chosen, but the request went to %+v", saved, resp.Route)
+				}
+			}
+		})
 	}
 }
 

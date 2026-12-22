@@ -378,7 +378,7 @@ func (r *DeploymentRouter) Candidates(model string) ([]RouteCandidate, error) {
 			}
 			out = append(out, RouteCandidate{
 				Stage: i, DeploymentID: choice.DeploymentID, Weight: choice.Weight, Offering: offering,
-				ProviderID: r.catalog.DeploymentsByID[choice.DeploymentID].ProviderID,
+				ProviderID: catalog.ProviderForDeployment(r.catalog, choice.DeploymentID),
 				Paused:     !r.getCircuitBreaker(choice.DeploymentID).Ready(),
 			})
 		}
@@ -463,7 +463,7 @@ func (r *DeploymentRouter) providerFirst(stages []RoutingStage) []RoutingStage {
 	for _, stage := range stages {
 		var mine, rest []DeploymentChoice
 		for _, choice := range stage.Deployments {
-			if catalog.CanonicalProviderID(r.catalog.DeploymentsByID[choice.DeploymentID].ProviderID) == r.provider {
+			if catalog.CanonicalProviderID(catalog.ProviderForDeployment(r.catalog, choice.DeploymentID)) == r.provider {
 				mine = append(mine, choice)
 			} else {
 				rest = append(rest, choice)
@@ -653,7 +653,7 @@ func (r *DeploymentRouter) chatWithDeployment(ctx context.Context, messages []co
 // the deployment belongs to someone else.
 func (r *DeploymentRouter) deploymentRoute(opts core.ChatOptions, target deploymentTarget, deploymentID string, attempts int) *llm.ResolvedRoute {
 	provider := strings.TrimSpace(opts.Provider)
-	if owner := r.catalog.DeploymentsByID[deploymentID].ProviderID; owner != "" && catalog.CanonicalProviderID(provider) != catalog.CanonicalProviderID(owner) {
+	if owner := catalog.ProviderForDeployment(r.catalog, deploymentID); owner != "" && catalog.CanonicalProviderID(provider) != catalog.CanonicalProviderID(owner) {
 		provider = owner
 	}
 	if provider == "" {

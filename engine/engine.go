@@ -486,7 +486,7 @@ func selectCompatibleModel(compiled *catalog.CompiledCatalog, req SelectionReque
 			continue
 		}
 		for _, offering := range offerings {
-			provider := catalog.CanonicalProviderID(compiled.DeploymentsByID[offering.DeploymentID].ProviderID)
+			provider := catalog.CanonicalProviderID(catalog.ProviderForDeployment(compiled, offering.DeploymentID))
 			if _, ready := configured[offering.DeploymentID]; !ready || preferredProvider != "" && provider != preferredProvider {
 				continue
 			}

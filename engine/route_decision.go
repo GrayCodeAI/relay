@@ -126,7 +126,7 @@ func (e *Engine) excludedDeployments(ctx context.Context, compiled *catalog.Comp
 		}
 		out = append(out, RouteExclusion{
 			DeploymentID: offering.DeploymentID, Reason: reason,
-			Provider: compiled.DeploymentsByID[offering.DeploymentID].ProviderID,
+			Provider: catalog.ProviderForDeployment(compiled, offering.DeploymentID),
 		})
 	}
 	return out

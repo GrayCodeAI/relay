@@ -50,3 +50,19 @@ func GatewayForModel(compiled *CompiledCatalog, modelID string) string {
 	}
 	return ""
 }
+
+// ProviderForDeployment returns the provider a user chooses to use a
+// deployment. The catalog files a cloud platform's deployment under the maker
+// of its models, such as Bedrock's under "anthropic".
+func ProviderForDeployment(compiled *CompiledCatalog, deploymentID string) string {
+	if spec, ok := registry.SpecByDeploymentID(deploymentID); ok {
+		return spec.ProviderID
+	}
+	if deploymentID == "gemini-vertex" { // the second deployment of "vertex"
+		return "vertex"
+	}
+	if compiled == nil {
+		return ""
+	}
+	return compiled.DeploymentsByID[deploymentID].ProviderID
+}
