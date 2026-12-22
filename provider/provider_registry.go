@@ -143,8 +143,7 @@ func (c *RelayClient) getOrCreateProvider(providerName string) (core.Provider, e
 			if err != nil {
 				return nil, err
 			}
-			anthropicBase := config.ResolveZAIAnthropicBase(providerCfg)
-			p = adapters.NewZAIClient(apiKey, openAIBase, anthropicBase, info.Compat, providerName)
+			p = adapters.NewZAIClient(apiKey, openAIBase, config.AnthropicFallbackBase(openAIBase), info.Compat, providerName)
 			break
 		}
 		if config.IsXiaomiMimoProvider(providerName) {
@@ -169,7 +168,7 @@ func (c *RelayClient) getOrCreateProvider(providerName string) (core.Provider, e
 			// dedicated client preserves both paths, matching the setup path.
 			// Without this, the generic OpenAI client below would silently drop
 			// the Anthropic route for Anthropic-configured longcat deployments.
-			p = adapters.NewLongCatClient(apiKey, baseURL, config.DefaultLongCatAnthropicBaseURL, info.Compat)
+			p = adapters.NewLongCatClient(apiKey, baseURL, config.AnthropicFallbackBase(baseURL), info.Compat)
 			break
 		}
 		p = adapters.NewOpenAIClient(apiKey, baseURL, info.Compat)

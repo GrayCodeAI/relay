@@ -1,6 +1,8 @@
 package config
 
 import (
+	"strings"
+
 	"github.com/GrayCodeAI/relay/catalog/zai"
 )
 
@@ -39,6 +41,21 @@ func ResolveZAIAnthropicBase(cfg *ProviderConfig) string {
 	}
 	region, _ := zai.NormalizeRegion(regionStr)
 	return zai.ResolveAnthropicBase(region)
+}
+
+// AnthropicFallbackBase returns the Anthropic-compatible address next to an
+// official OpenAI-compatible one of Z.AI or LongCat. A custom address has none:
+// its key must not be sent to a host the user did not choose.
+func AnthropicFallbackBase(openAIBase string) string {
+	switch strings.TrimRight(openAIBase, "/") {
+	case zai.GeneralInternationalOpenAIBase, zai.CodingInternationalOpenAIBase:
+		return zai.InternationalAnthropicBase
+	case zai.GeneralChinaOpenAIBase, zai.CodingChinaOpenAIBase:
+		return zai.ChinaAnthropicBase
+	case DefaultLongCatOpenAIBaseURL:
+		return DefaultLongCatAnthropicBaseURL
+	}
+	return ""
 }
 
 // IsZAIProvider reports whether id is a Z.AI setup gateway (payg or coding).

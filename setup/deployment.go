@@ -407,7 +407,8 @@ func providerForDeployment(id string, deployment config.DeploymentConfig, cfg *c
 		if apiKey == "" {
 			return nil, false
 		}
-		return adapters.NewLongCatClient(apiKey, FirstNonEmpty(deployment.BaseURL, config.DefaultLongCatOpenAIBaseURL), config.DefaultLongCatAnthropicBaseURL, &adapters.LongCatCompat), true
+		openBase := FirstNonEmpty(deployment.BaseURL, config.DefaultLongCatOpenAIBaseURL)
+		return adapters.NewLongCatClient(apiKey, openBase, config.AnthropicFallbackBase(openBase), &adapters.LongCatCompat), true
 	case "stepfun-direct":
 		apiKey := FirstNonEmpty(deployment.APIKey, lookup("STEP_API_KEY"))
 		if apiKey == "" {
@@ -480,9 +481,7 @@ func newZAIDeploymentClient(deployment config.DeploymentConfig, providerID, envK
 		}
 	}
 
-	anthropicBase := resolveZAIAnthropicBaseForDeployment(plan, cfg)
-
-	return adapters.NewZAIClient(apiKey, openBase, anthropicBase, &adapters.ZAICompat, providerID), true
+	return adapters.NewZAIClient(apiKey, openBase, config.AnthropicFallbackBase(openBase), &adapters.ZAICompat, providerID), true
 }
 
 func resolveZAIOpenAIBaseForDeployment(plan zai.Plan, providerID string, cfg *config.ProviderConfig, override string) (string, error) {
@@ -496,19 +495,6 @@ func resolveZAIOpenAIBaseForDeployment(plan zai.Plan, providerID string, cfg *co
 	}
 	region, _ := zai.NormalizeRegion(regionStr)
 	return zai.ResolveOpenAIBase(plan, region, override)
-}
-
-func resolveZAIAnthropicBaseForDeployment(plan zai.Plan, cfg *config.ProviderConfig) string {
-	// region from general or coding, prefer coding if set
-	regionStr := ""
-	if cfg != nil {
-		regionStr = cfg.ZAICodingRegion
-		if regionStr == "" {
-			regionStr = cfg.ZAIRegion
-		}
-	}
-	region, _ := zai.NormalizeRegion(regionStr)
-	return zai.ResolveAnthropicBase(region)
 }
 
 // DefaultDeploymentForProvider resolves the default deployment for a logical

@@ -2,6 +2,9 @@ package setup
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httptrace"
 	"reflect"
 	"testing"
 
@@ -9,6 +12,7 @@ import (
 	"github.com/GrayCodeAI/relay/config"
 	"github.com/GrayCodeAI/relay/credentials"
 	"github.com/GrayCodeAI/relay/provider/adapters"
+	"github.com/GrayCodeAI/relay/provider/core"
 )
 
 func TestProviderForDeploymentAnthropicBedrockFromConfig(t *testing.T) {
@@ -781,5 +785,30 @@ func TestProviderForDeployment_OpenCodeGo(t *testing.T) {
 	}
 	if _, ok := p.(*adapters.OpenCodeGoClient); !ok {
 		t.Fatalf("provider type = %T, want *adapters.OpenCodeGoClient", p)
+	}
+}
+
+// Z.AI and LongCat retry a failed request at a second, official address. A key
+// for the user's own gateway must not be sent there.
+func TestACustomAddressHasNoOfficialFallback(t *testing.T) {
+	for _, id := range []string{"zai_payg-direct", "zai_coding-direct", "longcat-direct"} {
+		t.Run(id, func(t *testing.T) {
+			own := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				http.Error(w, `{"error":{"message":"wrong key"}}`, http.StatusUnauthorized)
+			}))
+			defer own.Close()
+			provider, ok := ProviderForDeploymentFromState(id, config.DeploymentConfig{APIKey: "synthetic-key-1234567890", BaseURL: own.URL}, nil)
+			if !ok {
+				t.Fatal("the deployment is not configured")
+			}
+			ctx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{GetConn: func(host string) {
+				if "http://"+host != own.URL {
+					t.Fatalf("the request and its key went to %s", host)
+				}
+			}})
+			if _, err := provider.Chat(ctx, []core.RelayMessage{{Role: "user", Content: "hi"}}, core.ChatOptions{Model: "some-model"}); err == nil {
+				t.Fatal("the refused key was accepted")
+			}
+		})
 	}
 }
