@@ -548,15 +548,7 @@ func (c *GeminiClient) parseResponse(data []byte, requestID string) (*core.Relay
 		}
 	}
 
-	if gr.Usage != nil {
-		resp.Usage = &core.RelayUsage{
-			PromptTokens:     gr.Usage.PromptTokenCount,
-			CompletionTokens: gr.Usage.CandidatesTokenCount,
-			TotalTokens:      gr.Usage.TotalTokenCount,
-			ThinkingTokens:   gr.Usage.ThoughtsTokenCount,
-			CacheReadTokens:  gr.Usage.CachedContentTokenCount,
-		}
-	}
+	resp.Usage = geminiUsageSnapshot(gr.Usage)
 
 	return resp, nil
 }
@@ -579,8 +571,9 @@ func geminiUsageSnapshot(usage *geminiUsage) *core.RelayUsage {
 		return nil
 	}
 	return &core.RelayUsage{
-		PromptTokens:     usage.PromptTokenCount,
-		CompletionTokens: usage.CandidatesTokenCount,
+		PromptTokens: usage.PromptTokenCount,
+		// Gemini counts thoughts apart from the candidates and bills both.
+		CompletionTokens: usage.CandidatesTokenCount + usage.ThoughtsTokenCount,
 		TotalTokens:      usage.TotalTokenCount,
 		ThinkingTokens:   usage.ThoughtsTokenCount,
 		CacheReadTokens:  usage.CachedContentTokenCount,

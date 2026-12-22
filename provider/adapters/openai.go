@@ -157,7 +157,7 @@ type openaiResponse struct {
 }
 
 // openaiReply is a response as received, with the errors a provider may report
-// in it although it answered HTTP 200.
+// in it although it answered HTTP 200, and the reasoning it used.
 type openaiReply struct {
 	openaiResponse
 	reported struct {
@@ -165,6 +165,11 @@ type openaiReply struct {
 		Choices []struct {
 			Error json.RawMessage `json:"error"`
 		} `json:"choices"`
+		Usage struct {
+			CompletionTokensDetails struct {
+				ReasoningTokens int `json:"reasoning_tokens"`
+			} `json:"completion_tokens_details"`
+		} `json:"usage"`
 	}
 }
 
@@ -189,6 +194,22 @@ func (r openaiReply) failure(provider, requestID string) error {
 		return core.FormatAPIError(provider, "chat", http.StatusBadGateway, requestID, core.ProviderErrorDetail{Message: message}, nil)
 	}
 	return nil
+}
+
+func (r openaiReply) usage() *core.RelayUsage {
+	if r.Usage == nil {
+		return nil
+	}
+	usage := &core.RelayUsage{
+		PromptTokens:     r.Usage.PromptTokens,
+		CompletionTokens: r.Usage.CompletionTokens,
+		TotalTokens:      r.Usage.TotalTokens,
+		ThinkingTokens:   r.reported.Usage.CompletionTokensDetails.ReasoningTokens,
+	}
+	if r.Usage.PromptTokensDetails != nil {
+		usage.CacheReadTokens = r.Usage.PromptTokensDetails.CachedTokens
+	}
+	return usage
 }
 
 // callArguments returns the arguments of a call to replay. Providers accept
@@ -594,16 +615,7 @@ func (c *OpenAIClient) Chat(ctx context.Context, messages []core.RelayMessage, o
 			result.ToolCalls = append(result.ToolCalls, core.NewToolCall(tc.ID, tc.Function.Name, tc.Function.Arguments))
 		}
 	}
-	if or.Usage != nil {
-		result.Usage = &core.RelayUsage{
-			PromptTokens:     or.Usage.PromptTokens,
-			CompletionTokens: or.Usage.CompletionTokens,
-			TotalTokens:      or.Usage.TotalTokens,
-		}
-		if or.Usage.PromptTokensDetails != nil {
-			result.Usage.CacheReadTokens = or.Usage.PromptTokensDetails.CachedTokens
-		}
-	}
+	result.Usage = or.usage()
 
 	if err := core.ApplyGuardrails(ctx, result, c.guardrails); err != nil {
 		return nil, err

@@ -110,16 +110,7 @@ func (c *AzureClient) Chat(ctx context.Context, messages []core.RelayMessage, op
 			result.ToolCalls = append(result.ToolCalls, core.NewToolCall(tc.ID, tc.Function.Name, tc.Function.Arguments))
 		}
 	}
-	if or.Usage != nil {
-		result.Usage = &core.RelayUsage{
-			PromptTokens:     or.Usage.PromptTokens,
-			CompletionTokens: or.Usage.CompletionTokens,
-			TotalTokens:      or.Usage.TotalTokens,
-		}
-		if or.Usage.PromptTokensDetails != nil {
-			result.Usage.CacheReadTokens = or.Usage.PromptTokensDetails.CachedTokens
-		}
-	}
+	result.Usage = or.usage()
 
 	if err := core.ApplyGuardrails(ctx, result, c.guardrails); err != nil {
 		return nil, err

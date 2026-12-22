@@ -151,6 +151,25 @@ type responsesUsage struct {
 	InputTokens  int `json:"input_tokens"`
 	OutputTokens int `json:"output_tokens"`
 	TotalTokens  int `json:"total_tokens"`
+	InputDetails struct {
+		CachedTokens int `json:"cached_tokens"`
+	} `json:"input_tokens_details"`
+	OutputDetails struct {
+		ReasoningTokens int `json:"reasoning_tokens"`
+	} `json:"output_tokens_details"`
+}
+
+func (u *responsesUsage) relayUsage() *core.RelayUsage {
+	if u == nil {
+		return nil
+	}
+	return &core.RelayUsage{
+		PromptTokens:     u.InputTokens,
+		CompletionTokens: u.OutputTokens,
+		TotalTokens:      u.TotalTokens,
+		CacheReadTokens:  u.InputDetails.CachedTokens,
+		ThinkingTokens:   u.OutputDetails.ReasoningTokens,
+	}
 }
 
 type responsesError struct {
@@ -476,14 +495,7 @@ func (c *ConcentrateResponsesClient) toRelayResponse(resp responsesResponse) *co
 		Content:      c.extractOutputText(resp.Output),
 		FinishReason: concentrateFinishReason(resp),
 		RequestID:    resp.ID,
-	}
-
-	if resp.Usage != nil {
-		relayResp.Usage = &core.RelayUsage{
-			PromptTokens:     resp.Usage.InputTokens,
-			CompletionTokens: resp.Usage.OutputTokens,
-			TotalTokens:      resp.Usage.TotalTokens,
-		}
+		Usage:        resp.Usage.relayUsage(),
 	}
 
 	// Extract tool calls
@@ -605,11 +617,7 @@ func (c *ConcentrateResponsesClient) handleStream(ctx context.Context, cancel co
 			case "response.completed":
 				var r responsesResponse
 				if err := json.Unmarshal(event.Response, &r); err == nil && r.Usage != nil {
-					if !sendConcentrateStreamEvent(ctx, events, core.RelayStreamEvent{Type: "usage", Usage: &core.RelayUsage{
-						PromptTokens:     r.Usage.InputTokens,
-						CompletionTokens: r.Usage.OutputTokens,
-						TotalTokens:      r.Usage.TotalTokens,
-					}}) {
+					if !sendConcentrateStreamEvent(ctx, events, core.RelayStreamEvent{Type: "usage", Usage: r.Usage.relayUsage()}) {
 						return
 					}
 				}
@@ -623,11 +631,7 @@ func (c *ConcentrateResponsesClient) handleStream(ctx context.Context, cancel co
 				var r responsesResponse
 				_ = json.Unmarshal(event.Response, &r)
 				if r.Usage != nil {
-					if !sendConcentrateStreamEvent(ctx, events, core.RelayStreamEvent{Type: "usage", Usage: &core.RelayUsage{
-						PromptTokens:     r.Usage.InputTokens,
-						CompletionTokens: r.Usage.OutputTokens,
-						TotalTokens:      r.Usage.TotalTokens,
-					}}) {
+					if !sendConcentrateStreamEvent(ctx, events, core.RelayStreamEvent{Type: "usage", Usage: r.Usage.relayUsage()}) {
 						return
 					}
 				}
