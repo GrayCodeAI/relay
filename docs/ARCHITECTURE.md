@@ -50,8 +50,12 @@ The current distributed-routing foundation and its limits are described in
 
 ## <img src="https://cdn.jsdelivr.net/gh/lucide-icons/lucide@latest/icons/globe.svg" width="16" height="16" alt="globe" /> API
 
-relay is a Go library: it ships no binary, no `cmd/`, and no `relay serve`
-command. Hosts such as Reflect call the [`engine`](../engine/) facade in-process.
+relay is a Go library. Hosts such as Reflect call the [`engine`](../engine/)
+facade in-process and need no server.
+
+Hosts in other languages use the gateway: `cmd/relay` (`relay serve`) exposes
+the same facade through [`httpapi`](../httpapi/) as an OpenAI-compatible API,
+described by [`api/gateway.openapi.yaml`](../api/gateway.openapi.yaml).
 
 `internal/api` contains an HTTP server (`api.NewServer(api.Config{...})`, then
 `ListenAndServe(addr)`) whose contract is [`api/openapi.yaml`](../api/openapi.yaml).

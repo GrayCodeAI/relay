@@ -178,6 +178,14 @@ func (c *BedrockClient) StreamChat(ctx context.Context, messages []core.RelayMes
 		var usage *core.RelayUsage
 		var finishReason string
 
+		// Tool input streams as fragments after the block starts, so a call is
+		// complete, and safe to hand to the host, only when its block stops.
+		type toolAccum struct {
+			call core.ToolCall
+			args strings.Builder
+		}
+		tools := make(map[int]*toolAccum)
+
 		// Bedrock uses Amazon EventStream format. Parse it.
 		reader := newEventStreamReader(resp.Body)
 		for {
@@ -222,8 +230,17 @@ func (c *BedrockClient) StreamChat(ctx context.Context, messages []core.RelayMes
 						return
 					}
 				}
+				if chunk.Delta != nil && chunk.Delta.Thinking != "" {
+					select {
+					case ch <- core.RelayStreamEvent{Type: "thinking", Thinking: chunk.Delta.Thinking}:
+					case <-streamCtx.Done():
+						return
+					}
+				}
 				if chunk.Delta != nil && chunk.Delta.Type == "input_json_delta" && chunk.Delta.PartialJSON != "" {
-					// Accumulate tool input JSON
+					if tool := tools[chunk.Index]; tool != nil {
+						tool.args.WriteString(chunk.Delta.PartialJSON)
+					}
 					select {
 					case ch <- core.RelayStreamEvent{Type: "tool_input_delta", Content: chunk.Delta.PartialJSON}:
 					case <-streamCtx.Done():
@@ -232,14 +249,33 @@ func (c *BedrockClient) StreamChat(ctx context.Context, messages []core.RelayMes
 				}
 			case "content_block_start":
 				if chunk.ContentBlock != nil && chunk.ContentBlock.Type == "tool_use" {
-					var args map[string]interface{}
-					_ = json.Unmarshal(chunk.ContentBlock.Input, &args)
-					tc := core.ToolCall{ID: chunk.ContentBlock.ID, Name: chunk.ContentBlock.Name, Arguments: args}
-					select {
-					case ch <- core.RelayStreamEvent{Type: "tool_call", ToolCall: &tc}:
-					case <-streamCtx.Done():
-						return
+					tool := &toolAccum{call: core.ToolCall{ID: chunk.ContentBlock.ID, Name: chunk.ContentBlock.Name}}
+					_ = json.Unmarshal(chunk.ContentBlock.Input, &tool.call.Arguments)
+					tools[chunk.Index] = tool
+				}
+			case "content_block_stop":
+				tool := tools[chunk.Index]
+				if tool == nil {
+					continue
+				}
+				delete(tools, chunk.Index)
+				event := core.RelayStreamEvent{Type: "tool_call", ToolCall: &tool.call}
+				if raw := strings.TrimSpace(tool.args.String()); raw != "" {
+					tool.call.Arguments = nil
+					if err := json.Unmarshal([]byte(raw), &tool.call.Arguments); err != nil {
+						event = core.RelayStreamEvent{Type: "error", Error: fmt.Sprintf("invalid tool call JSON for %s: %v", tool.call.Name, err)}
 					}
+				}
+				if tool.call.Arguments == nil {
+					tool.call.Arguments = map[string]interface{}{}
+				}
+				select {
+				case ch <- event:
+				case <-streamCtx.Done():
+					return
+				}
+				if event.Type == "error" {
+					return
 				}
 			case "message_delta":
 				if chunk.Delta != nil && chunk.Delta.StopReason != "" {
@@ -358,6 +394,7 @@ type anthropicStreamChunk struct {
 	Delta *struct {
 		Type        string `json:"type"`
 		Text        string `json:"text,omitempty"`
+		Thinking    string `json:"thinking,omitempty"`
 		PartialJSON string `json:"partial_json,omitempty"`
 		StopReason  string `json:"stop_reason,omitempty"`
 	} `json:"delta,omitempty"`

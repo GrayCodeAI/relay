@@ -135,6 +135,9 @@ type GenerationOptions struct {
 	AudioConfig        string
 	Prediction         string
 	WebSearchOptions   string
+	// ResponseFormat requests a response format that needs no schema, such as
+	// "json_object". GenerateRequest.OutputSchema takes precedence.
+	ResponseFormat *ResponseFormat
 }
 
 // ModelCatalog is the model-discovery facet (used by routing + config).

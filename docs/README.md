@@ -14,6 +14,7 @@ Welcome to the Relay documentation. This directory contains detailed guides and 
 - **[Decentralized Relay routing](architecture/DECENTRALIZED-RELAY.md)** — Instance-local routing and signed peer manifests
 - **[Feature-oriented architecture](architecture/FEATURE-MONOREPO.md)** — Package layout and layering rules
 - **[OpenAPI](../api/openapi.yaml)** — Contract for the internal HTTP server in `internal/api` (health, prompt, nodes, aliases, analytics); `/v1/chat/completions`, `/rerank` and `/ready` are served but not yet in the spec. relay ships no binary that starts this server.
+- **[Gateway OpenAPI](../api/gateway.openapi.yaml)** — Contract for `relay serve` and `relay/httpapi`: the OpenAI-compatible chat, embeddings and models API
 
 ### Quick Links
 

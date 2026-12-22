@@ -610,3 +610,43 @@ func TestBedrockClient_Chat_SystemOnlyOpts(t *testing.T) {
 		t.Fatalf("Chat: %v", err)
 	}
 }
+
+// Bedrock streams a tool's input after announcing the tool. The host must see
+// the call once, with its whole input.
+func TestBedrockClient_StreamChat_ToolInputIsComplete(t *testing.T) {
+	t.Parallel()
+	var frames []byte
+	for _, chunk := range []string{
+		`{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"a","name":"read","input":{}}}`,
+		`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\":"}}`,
+		`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"\"x\"}"}}`,
+		`{"type":"content_block_stop","index":0}`,
+		`{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"b","name":"list","input":{}}}`,
+		`{"type":"content_block_stop","index":1}`,
+		`{"type":"message_delta","delta":{"stop_reason":"tool_use"}}`,
+		`{"type":"message_stop"}`,
+	} {
+		frames = append(frames, buildEventStreamFrame(chunk)...)
+	}
+	c := NewBedrockClient("AKID", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "", "us-east-1")
+	c.httpClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(frames))}, nil
+	})}
+	result, err := c.StreamChat(context.Background(), []core.RelayMessage{{Role: "user", Content: "Hi"}}, core.ChatOptions{Model: "anthropic.m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer result.Close()
+	var calls []core.ToolCall
+	for ev := range result.Events {
+		if ev.Type == "error" {
+			t.Fatal(ev.Error)
+		}
+		if ev.Type == "tool_call" {
+			calls = append(calls, *ev.ToolCall)
+		}
+	}
+	if len(calls) != 2 || calls[0].Arguments["path"] != "x" || calls[1].Name != "list" || calls[1].Arguments == nil {
+		t.Fatalf("calls = %+v", calls)
+	}
+}

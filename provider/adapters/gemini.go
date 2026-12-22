@@ -278,6 +278,8 @@ type geminiToolConfig struct {
 
 type geminiFunctionCallingConfig struct {
 	Mode string `json:"mode"` // "AUTO", "ANY", "NONE"
+	// AllowedFunctionNames limits mode ANY to the named functions.
+	AllowedFunctionNames []string `json:"allowedFunctionNames,omitempty"`
 }
 
 // geminiSafetySetting configures content safety filtering.
@@ -394,9 +396,8 @@ func (c *GeminiClient) buildBody(messages []core.RelayMessage, opts core.ChatOpt
 		// Structured output support
 		if opts.ResponseFormat != nil && opts.ResponseFormat.Type == "json_schema" && opts.ResponseFormat.Schema != "" {
 			req.GenerationConfig.ResponseMimeType = "application/json"
-			var schema map[string]interface{}
-			if json.Unmarshal([]byte(opts.ResponseFormat.Schema), &schema) == nil {
-				req.GenerationConfig.ResponseSchema = schema
+			if format, err := core.ParseJSONSchemaFormat(opts.ResponseFormat.Schema); err == nil {
+				req.GenerationConfig.ResponseSchema = format.Schema
 			}
 		}
 	}
@@ -413,16 +414,22 @@ func (c *GeminiClient) buildBody(messages []core.RelayMessage, opts core.ChatOpt
 	// Tool config — map Anthropic-style tool_choice to Gemini function calling mode
 	if opts.ToolChoice != nil {
 		mode := "AUTO"
+		var allowed []string
 		switch opts.ToolChoice.Type {
 		case "any":
 			mode = "ANY"
+		case "tool":
+			mode = "ANY"
+			if opts.ToolChoice.Name != "" {
+				allowed = []string{opts.ToolChoice.Name}
+			}
 		case "none":
 			mode = "NONE"
 		case "auto":
 			mode = "AUTO"
 		}
 		req.ToolConfig = &geminiToolConfig{
-			FunctionCallingConfig: &geminiFunctionCallingConfig{Mode: mode},
+			FunctionCallingConfig: &geminiFunctionCallingConfig{Mode: mode, AllowedFunctionNames: allowed},
 		}
 	}
 

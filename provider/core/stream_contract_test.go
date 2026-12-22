@@ -1,0 +1,189 @@
+package core
+
+import (
+	"context"
+	"log/slog"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+func collectStream(t *testing.T, process func(context.Context, <-chan SSEEvent, *slog.Logger) <-chan RelayStreamEvent, payloads ...string) []RelayStreamEvent {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	in := make(chan SSEEvent, len(payloads))
+	for _, p := range payloads {
+		in <- SSEEvent{Data: p}
+	}
+	close(in)
+	var out []RelayStreamEvent
+	for ev := range process(ctx, in, slog.Default()) {
+		out = append(out, ev)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("stream did not finish")
+	}
+	return out
+}
+
+// OpenAI sends the include_usage chunk after the chunk carrying
+// finish_reason, with an empty choices array. It must reach the host, and
+// before the terminal done event, because hosts stop reading at done.
+func TestOpenAIStreamReportsUsageSentAfterFinishReason(t *testing.T) {
+	events := collectStream(
+		t, ProcessOpenAIStream,
+		`{"choices":[{"delta":{"content":"hi"},"finish_reason":null}],"usage":null}`,
+		`{"choices":[{"delta":{},"finish_reason":"stop"}],"usage":null}`,
+		`{"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":2,"total_tokens":9}}`,
+		`[DONE]`,
+	)
+	usageAt, doneAt := -1, -1
+	for i, ev := range events {
+		switch ev.Type {
+		case "usage":
+			usageAt = i
+			if ev.Usage.PromptTokens != 7 || ev.Usage.CompletionTokens != 2 {
+				t.Fatalf("usage = %+v", ev.Usage)
+			}
+		case "done":
+			if doneAt >= 0 {
+				t.Fatal("more than one done event")
+			}
+			doneAt = i
+			if ev.StopReason != "stop" {
+				t.Fatalf("stop reason = %q", ev.StopReason)
+			}
+		}
+	}
+	if usageAt < 0 || doneAt < usageAt {
+		t.Fatalf("usage at %d, done at %d in %+v", usageAt, doneAt, events)
+	}
+}
+
+// Anthropic sends no input_json_delta fragments (or only empty ones) for a
+// tool called without arguments. That is a valid call with empty input.
+func TestAnthropicStreamAcceptsToolCallWithoutArguments(t *testing.T) {
+	events := collectStream(
+		t, ProcessAnthropicStream,
+		`{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t1","name":"list_files","input":{}}}`,
+		`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":""}}`,
+		`{"type":"content_block_stop","index":0}`,
+		`{"type":"message_delta","delta":{"stop_reason":"tool_use"}}`,
+		`{"type":"message_stop"}`,
+	)
+	var call *ToolCall
+	for _, ev := range events {
+		if ev.Type == "error" {
+			t.Fatalf("unexpected stream error: %s", ev.Error)
+		}
+		if ev.Type == "tool_call" {
+			call = ev.ToolCall
+		}
+	}
+	if call == nil || call.Name != "list_files" || call.Arguments == nil || len(call.Arguments) != 0 {
+		t.Fatalf("tool call = %+v", call)
+	}
+}
+
+// The thinking_delta payload carries its text in "thinking", not "text".
+func TestAnthropicStreamReportsThinkingDeltas(t *testing.T) {
+	events := collectStream(
+		t, ProcessAnthropicStream,
+		`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`,
+		`{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"step one"}}`,
+		`{"type":"content_block_stop","index":0}`,
+		`{"type":"message_stop"}`,
+	)
+	for _, ev := range events {
+		if ev.Type == "thinking" && ev.Thinking == "step one" {
+			return
+		}
+	}
+	t.Fatalf("no thinking event in %+v", events)
+}
+
+func terminal(events []RelayStreamEvent) RelayStreamEvent {
+	if len(events) == 0 {
+		return RelayStreamEvent{}
+	}
+	return events[len(events)-1]
+}
+
+// Providers that fail after sending 200 report the failure as a data event.
+// A following [DONE] must not turn the partial answer into a success.
+func TestOpenAIStreamReportsInBandErrors(t *testing.T) {
+	for name, payload := range map[string]string{
+		"object": `{"error":{"message":"engine crashed","type":"server_error","code":500}}`,
+		"string": `{"error":"engine crashed"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			events := collectStream(t, ProcessOpenAIStream,
+				`{"choices":[{"delta":{"content":"partial"},"finish_reason":null}]}`, payload, `[DONE]`)
+			last := terminal(events)
+			if last.Type != "error" || !strings.Contains(last.Error, "engine crashed") {
+				t.Fatalf("terminal event = %+v", last)
+			}
+		})
+	}
+}
+
+func TestOpenAIStreamIgnoresNullError(t *testing.T) {
+	events := collectStream(t, ProcessOpenAIStream,
+		`{"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}],"error":null}`, `[DONE]`)
+	if last := terminal(events); last.Type != "done" || last.StopReason != "stop" {
+		t.Fatalf("terminal event = %+v", last)
+	}
+}
+
+// A provider that closes the connection right after finish_reason completed
+// the answer, even without usage or [DONE].
+func TestOpenAIStreamCompletesWhenClosedAfterFinishReason(t *testing.T) {
+	events := collectStream(t, ProcessOpenAIStream,
+		`{"choices":[{"delta":{"content":"hi"},"finish_reason":"length"}]}`)
+	if last := terminal(events); last.Type != "done" || last.StopReason != "length" {
+		t.Fatalf("terminal event = %+v", last)
+	}
+}
+
+// A provider that holds the connection open after finish_reason must not
+// hang the turn.
+func TestOpenAIStreamBoundsTheWaitForUsage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		in := make(chan SSEEvent, 1)
+		in <- SSEEvent{Data: `{"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}`}
+		start := time.Now()
+		var last RelayStreamEvent
+		for ev := range ProcessOpenAIStream(ctx, in, slog.Default()) {
+			last = ev
+		}
+		if last.Type != "done" || time.Since(start) != openAIUsageGrace {
+			t.Fatalf("terminal event = %+v after %v", last, time.Since(start))
+		}
+	})
+}
+
+func TestStreamsReportCachedAndReasoningTokens(t *testing.T) {
+	var usage *RelayUsage
+	for _, ev := range collectStream(t, ProcessOpenAIStream,
+		`{"choices":[{"delta":{"content":"x"},"finish_reason":"stop"}]}`,
+		`{"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"prompt_tokens_details":{"cached_tokens":8},"completion_tokens_details":{"reasoning_tokens":3}}}`) {
+		usage = MergeUsage(usage, ev.Usage)
+	}
+	if usage == nil || usage.CacheReadTokens != 8 || usage.ThinkingTokens != 3 {
+		t.Fatalf("openai usage = %+v", usage)
+	}
+	usage = nil
+	for _, ev := range collectStream(t, ProcessAnthropicStream,
+		`{"type":"message_start","message":{"usage":{"input_tokens":0,"cache_read_input_tokens":90,"cache_creation_input_tokens":4}}}`,
+		`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":6}}`,
+		`{"type":"message_stop"}`) {
+		usage = MergeUsage(usage, ev.Usage)
+	}
+	if usage == nil || usage.CacheReadTokens != 90 || usage.CacheCreationTokens != 4 || usage.CompletionTokens != 6 {
+		t.Fatalf("anthropic usage = %+v", usage)
+	}
+}

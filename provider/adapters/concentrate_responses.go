@@ -329,12 +329,18 @@ func (c *ConcentrateResponsesClient) buildRequest(messages []core.RelayMessage, 
 			if strings.TrimSpace(opts.ResponseFormat.Schema) == "" {
 				return responsesRequest{}, fmt.Errorf("concentrate: json_schema response format requires a schema")
 			}
-			var schema map[string]interface{}
-			if err := json.Unmarshal([]byte(opts.ResponseFormat.Schema), &schema); err != nil {
+			parsed, err := core.ParseJSONSchemaFormat(opts.ResponseFormat.Schema)
+			if err != nil {
 				return responsesRequest{}, fmt.Errorf("concentrate: invalid response schema: %w", err)
 			}
 			format["name"] = "decoder_response"
-			format["schema"] = schema
+			if parsed.Name != "" {
+				format["name"] = parsed.Name
+			}
+			format["schema"] = parsed.Schema
+			if parsed.Strict != nil {
+				format["strict"] = *parsed.Strict
+			}
 		}
 		req.Text = &responsesTextConfig{Format: format}
 	}

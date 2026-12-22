@@ -20,6 +20,8 @@ type fakeGen struct {
 	gotReq    engine.GenerateRequest
 	chatResp  *engine.GenerateResponse
 	stream    []engine.Event
+	streamErr error
+	chatErr   error
 	models    []engine.Model
 	embedReq  engine.EmbeddingRequest
 	embedResp *engine.EmbeddingResponse
@@ -28,12 +30,12 @@ type fakeGen struct {
 
 func (f *fakeGen) Generate(_ context.Context, req engine.GenerateRequest) (*engine.GenerateResponse, error) {
 	f.gotReq = req
-	return f.chatResp, nil
+	return f.chatResp, f.chatErr
 }
 
 func (f *fakeGen) Stream(_ context.Context, req engine.GenerateRequest) (engine.EventStreamer, error) {
 	f.gotReq = req
-	return &fakeStream{events: f.stream}, nil
+	return &fakeStream{events: f.stream, err: f.streamErr}, nil
 }
 
 func (f *fakeGen) ListModels(_ context.Context, _ string, _ bool) ([]engine.Model, error) {
@@ -56,6 +58,7 @@ func (f *fakeGen) Embed(_ context.Context, req engine.EmbeddingRequest) (*engine
 }
 
 type fakeStream struct {
+	err    error
 	events []engine.Event
 	idx    int
 }
@@ -67,7 +70,7 @@ func (s *fakeStream) Event() engine.Event {
 	}
 	return s.events[s.idx-1]
 }
-func (s *fakeStream) Err() error   { return nil }
+func (s *fakeStream) Err() error   { return s.err }
 func (s *fakeStream) Close() error { return nil }
 
 func TestChatCompletionTranslatesAndResponds(t *testing.T) {
@@ -93,7 +96,7 @@ func TestChatCompletionTranslatesAndResponds(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		t.Fatal(err)
 	}
-	if out.Model != "gpt-x" || len(out.Choices) != 1 || out.Choices[0].Message.Content != "hello" || out.Choices[0].FinishReason != "stop" {
+	if out.Model != "gpt-x" || len(out.Choices) != 1 || out.Choices[0].Message.Content == nil || *out.Choices[0].Message.Content != "hello" || out.Choices[0].FinishReason != "stop" {
 		t.Fatalf("response = %+v", out)
 	}
 	if out.Usage == nil || out.Usage.TotalTokens != 5 {

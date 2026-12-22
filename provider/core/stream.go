@@ -545,6 +545,7 @@ type anthropicStreamEvent struct {
 	Delta *struct {
 		Type        string `json:"type"`
 		Text        string `json:"text,omitempty"`
+		Thinking    string `json:"thinking,omitempty"`
 		PartialJSON string `json:"partial_json,omitempty"`
 	} `json:"delta,omitempty"`
 	ContentBlock *struct {
@@ -652,8 +653,14 @@ func ProcessAnthropicStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEve
 							currentTool.jsonBuf.WriteString(ae.Delta.PartialJSON)
 						}
 					case "thinking_delta":
-						if ae.Delta.Text != "" {
-							Emit(ctx, ch, RelayStreamEvent{Type: "thinking", Thinking: ae.Delta.Text})
+						// The Messages API carries the text in "thinking"; some
+						// compatible gateways send it in "text".
+						thinking := ae.Delta.Thinking
+						if thinking == "" {
+							thinking = ae.Delta.Text
+						}
+						if thinking != "" {
+							Emit(ctx, ch, RelayStreamEvent{Type: "thinking", Thinking: thinking})
 						}
 					}
 
@@ -661,6 +668,11 @@ func ProcessAnthropicStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEve
 					delete(blockTypes, ae.Index)
 					if currentTool != nil {
 						rawJSON := currentTool.jsonBuf.String()
+						if strings.TrimSpace(rawJSON) == "" {
+							// A tool called without arguments streams no
+							// argument fragments; its input is an empty object.
+							rawJSON = "{}"
+						}
 						var args map[string]interface{}
 						if err := json.Unmarshal([]byte(rawJSON), &args); err != nil {
 							logger.Warn("invalid tool call JSON accumulated", "tool", currentTool.name, "error", err)
@@ -688,7 +700,10 @@ func ProcessAnthropicStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEve
 							StopReason string `json:"stop_reason"`
 						} `json:"delta"`
 						Usage *struct {
-							OutputTokens int `json:"output_tokens"`
+							OutputTokens        int `json:"output_tokens"`
+							OutputTokensDetails struct {
+								ThinkingTokens int `json:"thinking_tokens"`
+							} `json:"output_tokens_details"`
 						} `json:"usage"`
 					}
 					if err := json.Unmarshal([]byte(data), &md); err != nil {
@@ -702,6 +717,7 @@ func ProcessAnthropicStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEve
 							Type: "usage",
 							Usage: &RelayUsage{
 								CompletionTokens: md.Usage.OutputTokens,
+								ThinkingTokens:   md.Usage.OutputTokensDetails.ThinkingTokens,
 							},
 						})
 					}
@@ -711,19 +727,24 @@ func ProcessAnthropicStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEve
 					var ms struct {
 						Message struct {
 							Usage struct {
-								InputTokens  int `json:"input_tokens"`
-								OutputTokens int `json:"output_tokens"`
+								InputTokens              int `json:"input_tokens"`
+								CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+								CacheReadInputTokens     int `json:"cache_read_input_tokens"`
 							} `json:"usage"`
 						} `json:"message"`
 					}
 					if err := json.Unmarshal([]byte(data), &ms); err != nil {
 						logger.Warn("stream: failed to parse anthropic message_start", "error", err)
 					}
-					if ms.Message.Usage.InputTokens > 0 {
+					// A fully cached prompt reports zero input tokens and only
+					// cache reads; it still has usage to account for.
+					if u := ms.Message.Usage; u.InputTokens > 0 || u.CacheCreationInputTokens > 0 || u.CacheReadInputTokens > 0 {
 						Emit(ctx, ch, RelayStreamEvent{
 							Type: "usage",
 							Usage: &RelayUsage{
-								PromptTokens: ms.Message.Usage.InputTokens,
+								PromptTokens:        u.InputTokens,
+								CacheCreationTokens: u.CacheCreationInputTokens,
+								CacheReadTokens:     u.CacheReadInputTokens,
 							},
 						})
 					}
@@ -766,8 +787,47 @@ type openaiStreamPayload struct {
 		PromptTokens     int `json:"prompt_tokens"`
 		CompletionTokens int `json:"completion_tokens"`
 		TotalTokens      int `json:"total_tokens"`
+		PromptDetails    struct {
+			CachedTokens int `json:"cached_tokens"`
+		} `json:"prompt_tokens_details"`
+		CompletionDetails struct {
+			ReasoningTokens int `json:"reasoning_tokens"`
+		} `json:"completion_tokens_details"`
 	} `json:"usage,omitempty"`
+	// Error is set when the provider fails after the 200 response headers and
+	// reports it as an ordinary data event (vLLM, OpenRouter and others).
+	Error json.RawMessage `json:"error,omitempty"`
 }
+
+// openAIStreamErrorMessage returns the message of an in-band error payload,
+// or "" when raw carries no error.
+func openAIStreamErrorMessage(raw json.RawMessage) string {
+	text := strings.TrimSpace(string(raw))
+	if text == "" || text == "null" {
+		return ""
+	}
+	var object struct {
+		Message string `json:"message"`
+		Code    any    `json:"code"`
+	}
+	if json.Unmarshal(raw, &object) == nil && object.Message != "" {
+		if object.Code != nil {
+			return fmt.Sprintf("%s (code %v)", object.Message, object.Code)
+		}
+		return object.Message
+	}
+	var message string
+	if json.Unmarshal(raw, &message) == nil && message != "" {
+		return message
+	}
+	return text
+}
+
+// openAIUsageGrace bounds the wait for the usage chunk, which OpenAI sends
+// after the chunk carrying finish_reason. A provider that keeps the
+// connection open without sending usage or [DONE] delays completion by at most
+// this long.
+const openAIUsageGrace = 3 * time.Second
 
 // thinkSplitter separates inline <think>...</think> reasoning out of streamed
 // content. Some OpenAI-compatible models (DeepSeek, Qwen, and local models via
@@ -888,7 +948,11 @@ func ProcessOpenAIStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEvent,
 			for _, idx := range indices {
 				t := tools[idx]
 				args := map[string]interface{}{}
-				if err := json.Unmarshal([]byte(t.argsBuf.String()), &args); err != nil {
+				raw := strings.TrimSpace(t.argsBuf.String())
+				if raw == "" {
+					raw = "{}" // a call without arguments
+				}
+				if err := json.Unmarshal([]byte(raw), &args); err != nil {
 					// On parse failure, pass the raw string as _raw so
 					// the caller sees something rather than a nil map.
 					args = map[string]interface{}{"_raw": t.argsBuf.String()}
@@ -921,22 +985,38 @@ func ProcessOpenAIStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEvent,
 			Emit(ctx, ch, RelayStreamEvent{Type: "done", StopReason: stopReason, TTFTms: ttftMs})
 		}
 
+		// finished is set once finish_reason was seen. The answer is complete
+		// then; only the trailing usage chunk is still awaited.
+		finished := false
+		var grace <-chan time.Time
+
 		for {
 			select {
 			case <-ctx.Done():
 				return
+			case <-grace:
+				finish(finishReason)
+				return
 			case evt, ok := <-sseEvents:
 				if !ok {
+					if finished {
+						finish(finishReason)
+					}
 					return
 				}
-				// Propagate SSE-level errors
+				// Propagate SSE-level errors. After finish_reason they can no
+				// longer affect the answer, only the usage report.
 				if evt.Event == "error" {
+					if finished {
+						finish(finishReason)
+						return
+					}
 					Emit(ctx, ch, RelayStreamEvent{Type: "error", Error: evt.Data})
 					return
 				}
 				data := strings.TrimSpace(evt.Data)
 				if data == "" || data == "[DONE]" {
-					finish("")
+					finish(finishReason)
 					return
 				}
 
@@ -944,6 +1024,10 @@ func ProcessOpenAIStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEvent,
 				if err := json.Unmarshal([]byte(data), &oe); err != nil {
 					logger.Debug("failed to parse openai event", "error", err)
 					continue
+				}
+				if message := openAIStreamErrorMessage(oe.Error); message != "" && !finished {
+					Emit(ctx, ch, RelayStreamEvent{Type: "error", Error: message})
+					return
 				}
 
 				// Emit usage if present (final chunk with stream_options.include_usage)
@@ -954,8 +1038,17 @@ func ProcessOpenAIStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEvent,
 							PromptTokens:     oe.Usage.PromptTokens,
 							CompletionTokens: oe.Usage.CompletionTokens,
 							TotalTokens:      oe.Usage.TotalTokens,
+							CacheReadTokens:  oe.Usage.PromptDetails.CachedTokens,
+							ThinkingTokens:   oe.Usage.CompletionDetails.ReasoningTokens,
 						},
 					})
+				}
+				if finished {
+					if oe.Usage != nil {
+						finish(finishReason)
+						return
+					}
+					continue
 				}
 
 				if len(oe.Choices) == 0 {
@@ -1025,8 +1118,14 @@ func ProcessOpenAIStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEvent,
 
 				if choice.FinishReason != nil {
 					finishReason = *choice.FinishReason
-					finish(*choice.FinishReason)
-					return
+					if oe.Usage != nil {
+						finish(finishReason)
+						return
+					}
+					// Tool calls are complete; the host need not wait for usage.
+					emitTools()
+					finished = true
+					grace = time.After(openAIUsageGrace)
 				}
 			}
 		}
