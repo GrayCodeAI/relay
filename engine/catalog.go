@@ -66,6 +66,12 @@ func (e *Engine) RefreshCatalog(ctx context.Context, providerID string) (Catalog
 	if result == nil || result.Compiled == nil {
 		return CatalogSnapshot{}, &Error{Code: ErrorCatalogUnavailable, Operation: "refresh_catalog", Provider: providerID, Message: "relay engine: catalog refresh returned no compiled catalog"}
 	}
+	if !result.Refreshed {
+		return CatalogSnapshot{}, &Error{
+			Code: ErrorCatalogUnavailable, Operation: "refresh_catalog", Provider: providerID,
+			Message: "relay engine: no model list could be fetched, so the saved one is unchanged: " + result.RemoteError,
+		}
+	}
 	snapshot := snapshotFromCompiled(result.Compiled)
 	snapshot.CachePath = e.catalogPath
 	return snapshot, nil

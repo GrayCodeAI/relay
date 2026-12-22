@@ -73,6 +73,7 @@ func run(ctx context.Context, opts Options) (*catalog.RefreshResult, error) {
 	source := "embedded"
 	refreshed := false
 	remoteRefreshed := false
+	remoteError := ""
 	var liveProviders []catalog.LiveProviderEnrichment
 
 	if opts.RefreshRemote {
@@ -80,6 +81,7 @@ func run(ctx context.Context, opts Options) (*catalog.RefreshResult, error) {
 		loadOpts.RemoteURL = catalog.ResolvedRemoteCatalogURL(opts.RemoteURL)
 		remote, err := catalog.FetchRemoteCatalog(ctx, loadOpts)
 		if err != nil {
+			remoteError = err.Error()
 			if compiled, ok := catalog.LoadValidCatalogCache(opts.CachePath); ok && compiled.Catalog != nil {
 				base = compiled.Catalog
 				source = "cache-fallback"
@@ -162,6 +164,7 @@ func run(ctx context.Context, opts Options) (*catalog.RefreshResult, error) {
 		RemoteURL:       opts.RemoteURL,
 		Refreshed:       refreshed || liveEnrichmentSucceeded(liveProviders),
 		RemoteRefreshed: remoteRefreshed,
+		RemoteError:     remoteError,
 		LiveProviders:   liveProviders,
 		StaleAfter:      base.StaleAfter,
 	}, nil

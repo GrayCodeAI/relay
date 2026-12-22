@@ -19,6 +19,8 @@ type RefreshResult struct {
 	StaleAfter time.Time
 	// RemoteRefreshed is true when the published remote catalog was fetched successfully.
 	RemoteRefreshed bool
+	// RemoteError says why the published catalog could not be fetched.
+	RemoteError string
 	// LiveProviders lists provider APIs queried with API keys (empty if none attempted).
 	LiveProviders []LiveProviderEnrichment
 }

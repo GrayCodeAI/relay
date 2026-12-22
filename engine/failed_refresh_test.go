@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/GrayCodeAI/relay/catalog"
@@ -55,10 +56,12 @@ func TestAFailedRefreshKeepsTheListedModels(t *testing.T) {
 	for _, tt := range []struct {
 		name                 string
 		remoteDown, groqDown bool
+		wantErr              bool
 	}{
-		{"both answer", false, false},
-		{"the provider is down", false, true},
-		{"the published list is down", true, false},
+		{"both answer", false, false, false},
+		{"the provider is down", false, true, false},
+		{"the published list is down", true, false, false},
+		{"both are down", true, true, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			remoteDown, groqDown = tt.remoteDown, tt.groqDown
@@ -75,8 +78,8 @@ func TestAFailedRefreshKeepsTheListedModels(t *testing.T) {
 				t.Fatal(err)
 			}
 			writeProviderConfigFixture(t, eng.providerConfigPath, &config.ProviderConfig{GroqBaseURL: groq.URL})
-			if _, err := eng.RefreshCatalog(ctx, ""); err != nil {
-				t.Fatal(err)
+			if _, err := eng.RefreshCatalog(ctx, ""); (err != nil) != tt.wantErr || err != nil && !strings.Contains(err.Error(), "503") {
+				t.Errorf("RefreshCatalog = %v, want the cause of a failure: %v", err, tt.wantErr)
 			}
 			compiled, err := eng.loadCatalog(ctx, true)
 			if err != nil {
