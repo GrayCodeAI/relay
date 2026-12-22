@@ -199,7 +199,8 @@ the gateway cannot honor are rejected. The contract is
 
 A request for a provider goes to that provider first. Another one that serves
 the same model is tried only after a failure it could fix, such as an outage or
-used-up credit, and never for a local or custom provider.
+used-up credit, and never for a local or custom provider. That usually takes
+less than half a second ([benchmarks](docs/BENCHMARKS.md)).
 `Engine.ExplainRoute` (`relay route`) lists the deployments in the order they
 would be tried, their prices, and what was left out and why, without sending
 anything.
