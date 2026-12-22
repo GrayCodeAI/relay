@@ -188,16 +188,20 @@ func (t *ContextPressureTracker) ApplySurfaceDelta(deltaTokens int) {
 }
 
 // RecordProviderUsage anchors prompt-side pressure to authoritative provider usage
-// reported for the current surface and accumulates lifetime token buckets.
+// reported for the current surface and accumulates lifetime token buckets. A
+// report without input (streams may send the output counts on their own) only
+// adds to the totals.
 func (t *ContextPressureTracker) RecordProviderUsage(u TokenUsageBuckets) {
 	t.Totals.UncachedInputTokens += u.UncachedInputTokens
 	t.Totals.OutputTokens += u.OutputTokens
 	t.Totals.CacheReadTokens += u.CacheReadTokens
 	t.Totals.CacheWriteTokens += u.CacheWriteTokens
 
-	t.PressureTokens = u.UncachedInputTokens + u.CacheReadTokens + u.CacheWriteTokens
-	t.SampledSurfaceTokens = t.SurfaceTokens
-	t.HasPressureSample = true
+	if input := u.UncachedInputTokens + u.CacheReadTokens + u.CacheWriteTokens; input > 0 {
+		t.PressureTokens = input
+		t.SampledSurfaceTokens = t.SurfaceTokens
+		t.HasPressureSample = true
+	}
 }
 
 // ProjectedTokens estimates prompt occupancy for the next request by applying

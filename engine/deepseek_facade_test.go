@@ -63,7 +63,7 @@ func TestDeepSeekFacade_TokenMeterAndTelemetry(t *testing.T) {
 
 	tr := NewContextPressureTracker(128_000)
 	tr.ApplySurfaceDelta(500)
-	tr.RecordProviderUsage(Usage{PromptTokens: 400, CacheReadTokens: 100, CompletionTokens: 25})
+	tr.RecordProviderUsage(Usage{PromptTokens: 500, CacheReadTokens: 100, CompletionTokens: 25})
 	tr.ApplySurfaceDelta(-200)
 	if p, ok := tr.ProjectedTokens(); !ok || p != 300 {
 		t.Fatalf("expected projected 300 tokens, got %d (ok=%v)", p, ok)
@@ -79,5 +79,23 @@ func TestDeepSeekFacade_TokenMeterAndTelemetry(t *testing.T) {
 	id, err := AnonymousUserID(t.TempDir())
 	if err != nil || len(id) != 36 {
 		t.Fatalf("unexpected AnonymousUserID: %q err=%v", id, err)
+	}
+}
+
+// PromptTokens already contains the cached input (see llm.RelayUsage). Counting
+// it twice makes a half-full context look full, and hosts compact too early.
+func TestContextPressureCountsCachedInputOnce(t *testing.T) {
+	tr := NewContextPressureTracker(128_000)
+	tr.RecordProviderUsage(Usage{PromptTokens: 70_000, CacheReadTokens: 60_000, CacheCreationTokens: 5_000, CompletionTokens: 500})
+	if p, _ := tr.ProjectedTokens(); p != 70_000 {
+		t.Errorf("projected = %d tokens, want the 70000 the provider reported", p)
+	}
+	if got := tr.Totals(); got.UncachedInputTokens != 5_000 || got.CacheReadTokens != 60_000 || got.CacheWriteTokens != 5_000 {
+		t.Errorf("totals = %+v", got)
+	}
+	// Anthropic streams report the output in a second event without input.
+	tr.RecordProviderUsage(Usage{CompletionTokens: 20})
+	if p, _ := tr.ProjectedTokens(); p != 70_000 {
+		t.Errorf("projected = %d tokens after a report without input, want 70000", p)
 	}
 }

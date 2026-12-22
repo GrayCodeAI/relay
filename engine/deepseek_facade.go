@@ -151,9 +151,10 @@ func (t *ContextPressureTracker) ApplySurfaceDelta(deltaTokens int) {
 }
 
 // RecordProviderUsage anchors occupancy to the latest provider usage report.
+// Cached input is part of u.PromptTokens.
 func (t *ContextPressureTracker) RecordProviderUsage(u Usage) {
 	t.inner.RecordProviderUsage(provobs.TokenUsageBuckets{
-		UncachedInputTokens: u.PromptTokens,
+		UncachedInputTokens: max(0, u.PromptTokens-u.CacheReadTokens-u.CacheCreationTokens),
 		OutputTokens:        u.CompletionTokens,
 		CacheReadTokens:     u.CacheReadTokens,
 		CacheWriteTokens:    u.CacheCreationTokens,
