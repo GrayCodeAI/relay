@@ -260,7 +260,7 @@ func (e *Engine) CatalogHealth(ctx context.Context) CatalogHealth {
 	if !exists {
 		return health
 	}
-	compiled, err := catalog.LoadCatalog(nonNilContext(ctx), catalog.LoadCatalogOptions{CachePath: e.catalogPath, RequireCache: true})
+	compiled, err := e.loadCatalog(nonNilContext(ctx), true)
 	if err != nil {
 		health.Error = err.Error()
 		return health
@@ -384,7 +384,7 @@ func (e *Engine) PreflightWithOptions(ctx context.Context, opts PreflightOptions
 			checks = append(checks, PreflightCheck{Name: "catalog", Status: CheckFail, Detail: fmt.Sprintf("catalog unavailable at %s", health.Path)})
 		} else {
 			var err error
-			compiled, err = catalog.LoadCatalog(ctx, catalog.LoadCatalogOptions{CachePath: e.catalogPath, RequireCache: true})
+			compiled, err = e.loadCatalog(ctx, true)
 			if err != nil {
 				checks = append(checks, PreflightCheck{Name: "catalog", Status: CheckFail, Detail: err.Error()})
 			} else {

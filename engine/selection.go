@@ -38,7 +38,7 @@ func (e *Engine) EffectiveSelection(ctx context.Context, opts SelectionOptions) 
 		model = override
 	}
 
-	compiled, _ := catalog.LoadCatalog(ctx, catalog.LoadCatalogOptions{CachePath: e.catalogPath})
+	compiled, _ := e.loadCatalog(ctx, false)
 	if provider == "" && model != "" && compiled != nil {
 		provider = NormalizeProviderID(catalog.GatewayForModel(compiled, model))
 		if provider == "" {
@@ -170,7 +170,7 @@ func (e *Engine) SetSelection(ctx context.Context, providerID, modelID string) e
 		}
 	}
 	if !custom {
-		compiled, catalogErr := catalog.LoadCatalog(ctx, catalog.LoadCatalogOptions{CachePath: e.catalogPath, RequireCache: true})
+		compiled, catalogErr := e.loadCatalog(ctx, true)
 		if catalogErr != nil {
 			return &Error{Code: ErrorCatalogUnavailable, Operation: "set_selection", Provider: providerID, Model: modelID, Message: catalogErr.Error(), Cause: catalogErr}
 		}

@@ -16,7 +16,7 @@ import (
 // Catalog returns the current cached catalog through a stable snapshot.
 func (e *Engine) Catalog(ctx context.Context) (CatalogSnapshot, error) {
 	ctx = nonNilContext(ctx)
-	compiled, err := catalog.LoadCatalog(ctx, catalog.LoadCatalogOptions{CachePath: e.catalogPath, RequireCache: true})
+	compiled, err := e.loadCatalog(ctx, true)
 	if err != nil {
 		return CatalogSnapshot{}, &Error{Code: ErrorCatalogUnavailable, Operation: "catalog", Message: err.Error(), Cause: err}
 	}
@@ -30,7 +30,7 @@ func (e *Engine) Catalog(ctx context.Context) (CatalogSnapshot, error) {
 // injected store rather than a package-global store.
 func (e *Engine) RefreshCatalog(ctx context.Context, providerID string) (CatalogSnapshot, error) {
 	ctx = nonNilContext(ctx)
-	compiled, _ := catalog.LoadCatalog(ctx, catalog.LoadCatalogOptions{CachePath: e.catalogPath})
+	compiled, _ := e.loadCatalog(ctx, false)
 	creds, credentialErr := e.discoveryCredentials(ctx, compiled)
 	if credentialErr != nil {
 		return CatalogSnapshot{}, &Error{Code: ErrorInternal, Operation: "refresh_catalog", Provider: providerID, Message: credentialErr.Error(), Cause: credentialErr}
@@ -80,7 +80,7 @@ func (e *Engine) ApplyCredentials(ctx context.Context, providerID string) (Catal
 	if err != nil {
 		return CatalogSnapshot{}, err
 	}
-	compiled, err := catalog.LoadCatalog(ctx, catalog.LoadCatalogOptions{CachePath: e.catalogPath, RequireCache: true})
+	compiled, err := e.loadCatalog(ctx, true)
 	if err != nil {
 		return CatalogSnapshot{}, &Error{Code: ErrorCatalogUnavailable, Operation: "apply_credentials", Provider: providerID, Message: err.Error(), Cause: err}
 	}
@@ -155,7 +155,7 @@ func (e *Engine) ListLiveModels(ctx context.Context, providerID string) ([]Model
 	if _, custom := e.customGateway(providerID); custom {
 		return nil, invalid("list_live_models", "relay engine: custom gateway live model listing is not supported")
 	}
-	compiled, _ := catalog.LoadCatalog(ctx, catalog.LoadCatalogOptions{CachePath: e.catalogPath})
+	compiled, _ := e.loadCatalog(ctx, false)
 	creds, err := e.discoveryCredentials(ctx, compiled)
 	if err != nil {
 		return nil, &Error{Code: ErrorInternal, Operation: "list_live_models", Provider: providerID, Message: err.Error(), Cause: err}

@@ -10,7 +10,7 @@ import (
 )
 
 func (e *Engine) policyCatalog(ctx context.Context) (*catalog.CompiledCatalog, error) {
-	compiled, err := catalog.LoadCatalog(nonNilContext(ctx), catalog.LoadCatalogOptions{CachePath: e.catalogPath})
+	compiled, err := e.loadCatalog(nonNilContext(ctx), false)
 	if err != nil {
 		return nil, &Error{Code: ErrorCatalogUnavailable, Operation: "model_policy", Message: err.Error(), Cause: err}
 	}

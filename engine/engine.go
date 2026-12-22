@@ -69,6 +69,7 @@ type Engine struct {
 	resolveTransport   func(context.Context, Route) (core.Provider, error)
 	// State that outlives the transport built for each request.
 	breakers        *router.CircuitBreakers
+	catalogCache    catalogCache
 	responseCache   *providercache.CachedProvider       // nil when off
 	rateLimitConfig *resilience.AdaptiveRateLimitConfig // nil when off
 	rateLimitersMu  sync.Mutex
@@ -225,7 +226,7 @@ func (e *Engine) ListModels(ctx context.Context, providerID string, refresh bool
 	if requestedProvider == "" {
 		return snapshot.Models, nil
 	}
-	compiled, loadErr := catalog.LoadCatalog(ctx, catalog.LoadCatalogOptions{CachePath: e.catalogPath, RequireCache: true})
+	compiled, loadErr := e.loadCatalog(ctx, true)
 	if loadErr != nil {
 		return nil, &Error{Code: ErrorCatalogUnavailable, Operation: "list_models", Provider: providerID, Message: loadErr.Error(), Cause: loadErr}
 	}

@@ -84,7 +84,7 @@ func (e *Engine) saveProviderConfig(ctx context.Context, cfg *config.ProviderCon
 }
 
 func (e *Engine) loadRuntimeState(ctx context.Context) (*catalog.CompiledCatalog, *config.ProviderConfig, error) {
-	compiled, err := catalog.LoadCatalog(ctx, catalog.LoadCatalogOptions{CachePath: e.catalogPath, RequireCache: true})
+	compiled, err := e.loadCatalog(ctx, true)
 	if err != nil {
 		return nil, nil, &Error{Code: ErrorCatalogUnavailable, Operation: "load_state", Message: err.Error(), Cause: err}
 	}

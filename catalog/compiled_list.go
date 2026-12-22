@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 
@@ -74,7 +75,7 @@ func modelEntriesForDeployment(compiled *CompiledCatalog, deploymentID string) [
 	if compiled == nil || deploymentID == "" {
 		return nil
 	}
-	offerings := compiled.OfferingsByDeployment[deploymentID]
+	offerings := slices.Clone(compiled.OfferingsByDeployment[deploymentID])
 	sort.SliceStable(offerings, func(i, j int) bool {
 		return offerings[i].NativeModelID < offerings[j].NativeModelID
 	})
@@ -154,7 +155,7 @@ func serverToolsFromOffering(offering ModelOffering) []string {
 }
 
 func firstOfferingForModel(compiled *CompiledCatalog, canonicalModelID string) ModelOffering {
-	offerings := compiled.OfferingsByCanonicalModel[canonicalModelID]
+	offerings := slices.Clone(compiled.OfferingsByCanonicalModel[canonicalModelID])
 	if len(offerings) == 0 {
 		return ModelOffering{}
 	}

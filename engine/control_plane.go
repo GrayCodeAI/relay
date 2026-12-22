@@ -139,7 +139,7 @@ func (e *Engine) Gateways(ctx context.Context) []Gateway {
 	ctx = nonNilContext(ctx)
 	selection := e.ActiveSelection(ctx)
 	providerConfig := config.LoadProviderConfig(e.providerConfigPath)
-	compiled, _ := catalog.LoadCatalog(ctx, catalog.LoadCatalogOptions{CachePath: e.catalogPath})
+	compiled, _ := e.loadCatalog(ctx, false)
 	configuredDeployments := map[string]config.DeploymentConfig{}
 	if compiled != nil {
 		var persisted map[string]config.DeploymentConfig
