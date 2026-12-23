@@ -952,6 +952,15 @@ func ProcessOpenAIStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEvent,
 			}
 		}
 
+		// Some providers repeat the running total in every chunk, and hosts
+		// bill each report. The total goes out once, before the stream ends.
+		var usage *RelayUsage
+		reportUsage := func() {
+			if usage != nil {
+				Emit(ctx, ch, RelayStreamEvent{Type: "usage", Usage: usage})
+			}
+		}
+
 		// finish emits the terminal done event, preceded by a non-fatal health
 		// diagnostic when the response produced no usable content/tool-calls.
 		// The diagnostic rides an error-type event (so consumers that only
@@ -960,6 +969,7 @@ func ProcessOpenAIStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEvent,
 		// stream, because the terminal done event follows immediately.
 		finish := func(stopReason string) {
 			emitTools()
+			reportUsage()
 			health := DetectResponseHealth(ResponseSignals{
 				SawReasoning: sawReasoning,
 				ContentLen:   contentLen,
@@ -989,6 +999,8 @@ func ProcessOpenAIStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEvent,
 				if !ok {
 					if finished {
 						finish(finishReason)
+					} else {
+						reportUsage()
 					}
 					return
 				}
@@ -999,6 +1011,7 @@ func ProcessOpenAIStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEvent,
 						finish(finishReason)
 						return
 					}
+					reportUsage()
 					Emit(ctx, ch, RelayStreamEvent{Type: "error", Error: evt.Data})
 					return
 				}
@@ -1017,21 +1030,18 @@ func ProcessOpenAIStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEvent,
 					continue
 				}
 				if message := oe.failure(); message != "" && !finished {
+					reportUsage()
 					Emit(ctx, ch, RelayStreamEvent{Type: "error", Error: message})
 					return
 				}
 
-				// Emit usage if present (final chunk with stream_options.include_usage)
 				if oe.Usage != nil {
-					Emit(ctx, ch, RelayStreamEvent{
-						Type: "usage",
-						Usage: &RelayUsage{
-							PromptTokens:     oe.Usage.PromptTokens,
-							CompletionTokens: oe.Usage.CompletionTokens,
-							TotalTokens:      oe.Usage.TotalTokens,
-							CacheReadTokens:  oe.Usage.PromptDetails.CachedTokens,
-							ThinkingTokens:   oe.Usage.CompletionDetails.ReasoningTokens,
-						},
+					usage = MergeUsage(usage, &RelayUsage{
+						PromptTokens:     oe.Usage.PromptTokens,
+						CompletionTokens: oe.Usage.CompletionTokens,
+						TotalTokens:      oe.Usage.TotalTokens,
+						CacheReadTokens:  oe.Usage.PromptDetails.CachedTokens,
+						ThinkingTokens:   oe.Usage.CompletionDetails.ReasoningTokens,
 					})
 				}
 				if finished {

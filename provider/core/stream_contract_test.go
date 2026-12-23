@@ -337,3 +337,43 @@ func TestCallsWithoutAnIDGetOne(t *testing.T) {
 		t.Fatalf("ids = %v", seen)
 	}
 }
+
+// Gemini's compatible endpoint repeats the running total in every chunk. Hosts
+// bill each report, so an exchange must make exactly one.
+func TestOpenAIStreamReportsUsageOnce(t *testing.T) {
+	const usage = `"usage":{"prompt_tokens":100,"completion_tokens":%d,"total_tokens":%d}`
+	total := func(completion int) string { return fmt.Sprintf(usage, completion, 100+completion) }
+	for name, payloads := range map[string][]string{
+		"in every chunk": {
+			`{"choices":[{"delta":{"content":"a"}}],` + total(1) + `}`,
+			`{"choices":[{"delta":{"content":"b"}}],` + total(2) + `}`,
+			`{"choices":[{"delta":{"content":"c"},"finish_reason":"stop"}],` + total(3) + `}`,
+		},
+		"in every chunk and after the end": {
+			`{"choices":[{"delta":{"content":"a"}}],` + total(1) + `}`,
+			`{"choices":[{"delta":{},"finish_reason":"stop"}]}`,
+			`{"choices":[],` + total(3) + `}`,
+		},
+		"until the provider fails": {
+			`{"choices":[{"delta":{"content":"a"}}],` + total(2) + `}`,
+			`{"choices":[{"delta":{"content":"b"}}],` + total(3) + `}`,
+			`{"error":{"message":"overloaded"}}`,
+		},
+		"until the connection drops": {
+			`{"choices":[{"delta":{"content":"a"}}],` + total(2) + `}`,
+			`{"choices":[{"delta":{"content":"b"}}],` + total(3) + `}`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var reports []RelayUsage
+			for _, ev := range collectStream(t, ProcessOpenAIStream, payloads...) {
+				if ev.Usage != nil {
+					reports = append(reports, *ev.Usage)
+				}
+			}
+			if want := (RelayUsage{PromptTokens: 100, CompletionTokens: 3, TotalTokens: 103}); len(reports) != 1 || reports[0] != want {
+				t.Errorf("reports = %+v, want only %+v", reports, want)
+			}
+		})
+	}
+}
