@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -610,5 +611,25 @@ func TestStreamKeepsToTheRequestedLimit(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Without a limit from the client the engine continues a cut-off answer. The
+// client pays for every request behind it and must see their sum.
+func TestStreamUsageCoversEveryContinuation(t *testing.T) {
+	requests := 0
+	gateway := upstream(t, func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		reason := "length"
+		if requests == 3 {
+			reason = "stop"
+		}
+		_, _ = fmt.Fprintf(w, `data: {"choices":[{"delta":{"content":"part"},"finish_reason":"%s"}],"usage":{"prompt_tokens":%d,"completion_tokens":5,"total_tokens":%d,"prompt_tokens_details":{"cached_tokens":2}}}`+"\n\ndata: [DONE]\n\n",
+			reason, 10*requests, 10*requests+5)
+	})
+	rec := post(t, gateway, "/v1/chat/completions", `{"model":"fake-model","stream":true,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"hi"}]}`)
+	const want = `"usage":{"prompt_tokens":60,"completion_tokens":15,"total_tokens":75,"prompt_tokens_details":{"cached_tokens":6}}`
+	if requests != 3 || !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("%d requests, want 3 and %s in\n%s", requests, want, rec.Body)
 	}
 }

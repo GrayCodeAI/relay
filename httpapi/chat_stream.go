@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,7 +26,8 @@ type chunkWriter struct {
 	model        string
 	route        *engine.Route
 	includeUsage bool
-	usage        *engine.Usage
+	usage        *engine.Usage // of the current provider request
+	earlierUsage *engine.Usage // of the requests it continues
 	tools        toolCallTracker
 	started      bool
 }
@@ -74,10 +76,10 @@ func (c *chunkWriter) finish(reason string) {
 	c.chunk([]any{map[string]any{
 		"index": 0, "delta": map[string]any{}, "finish_reason": finishReason(reason, c.tools.count > 0),
 	}}, nil)
-	if c.includeUsage && c.usage != nil {
+	if usage := addUsage(c.earlierUsage, c.usage); c.includeUsage && usage != nil {
 		// Without a provider report there is no usage chunk: zeros would claim
 		// the request was free.
-		c.chunk([]any{}, usageFrom(c.usage))
+		c.chunk([]any{}, usageFrom(usage))
 	}
 	_, _ = fmt.Fprint(c.w, "data: [DONE]\n\n")
 	c.flush()
@@ -136,6 +138,9 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request, gr eng
 			out.toolCalls(out.tools.fragment(ev.ToolCall, ev.Content))
 		case engine.EventToolCallDone:
 			out.toolCalls(out.tools.done(ev.ToolCall))
+		case engine.EventContinuation:
+			// The reports that follow belong to another provider request.
+			out.earlierUsage, out.usage = addUsage(out.earlierUsage, out.usage), nil
 		case engine.EventDone:
 			out.finish(ev.StopReason)
 			return
@@ -151,8 +156,23 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request, gr eng
 	out.fail(err)
 }
 
-// mergeUsage combines partial reports: providers may send prompt and
-// completion counts in separate events, or cumulative counts repeatedly.
+// addUsage returns the sum of two requests' usage, nil if neither has any.
+func addUsage(a, b *engine.Usage) *engine.Usage {
+	if a == nil || b == nil {
+		return cmp.Or(a, b)
+	}
+	return &engine.Usage{
+		PromptTokens:        a.PromptTokens + b.PromptTokens,
+		CompletionTokens:    a.CompletionTokens + b.CompletionTokens,
+		TotalTokens:         a.TotalTokens + b.TotalTokens,
+		CacheCreationTokens: a.CacheCreationTokens + b.CacheCreationTokens,
+		CacheReadTokens:     a.CacheReadTokens + b.CacheReadTokens,
+		ThinkingTokens:      a.ThinkingTokens + b.ThinkingTokens,
+	}
+}
+
+// mergeUsage combines partial reports of one request: providers may send prompt
+// and completion counts in separate events, or cumulative counts repeatedly.
 func mergeUsage(have, update *engine.Usage) *engine.Usage {
 	if update == nil {
 		return have
