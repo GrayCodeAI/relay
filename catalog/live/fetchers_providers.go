@@ -376,7 +376,7 @@ func FetchAnthropic(env map[string]string) ([]Entry, error) {
 		return nil, nil
 	}
 	baseURL := strings.TrimRight(envOr(env, "ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1"), "/")
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, baseURL+"/models", nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, baseURL+"/models?limit=1000", nil)
 	if err != nil {
 		return nil, fmt.Errorf("live: create request: %w", err)
 	}
@@ -499,7 +499,7 @@ func FetchGemini(env map[string]string) ([]Entry, error) {
 		return nil, nil
 	}
 	base := strings.TrimRight(envOr(env, "GEMINI_BASE_URL", "https://generativelanguage.googleapis.com"), "/")
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, base+"/v1beta/models", nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, base+"/v1beta/models?pageSize=1000", nil)
 	if err != nil {
 		return nil, fmt.Errorf("live: create request: %w", err)
 	}
