@@ -90,13 +90,16 @@ func (e *Engine) ApplyCredentials(ctx context.Context, providerID string) (Catal
 	if err != nil {
 		return CatalogSnapshot{}, &Error{Code: ErrorCatalogUnavailable, Operation: "apply_credentials", Provider: providerID, Message: err.Error(), Cause: err}
 	}
+	// Read before the provider state: it can wait for the user to unlock the
+	// keychain, while another process changes that state.
+	keys := e.credentialEnv(ctx, compiled)
 	unlock := lockProviderStatePath(e.providerConfigPath)
 	defer unlock()
 	persisted, err := e.loadProviderConfigStrict()
 	if err != nil {
 		return CatalogSnapshot{}, &Error{Code: ErrorInternal, Operation: "apply_credentials", Provider: providerID, Message: err.Error(), Cause: err}
 	}
-	deployments := buildDeployments(compiled, persisted.Deployments, e.discoveryCredentialsFromConfig(ctx, compiled, persisted).Env())
+	deployments := buildDeployments(compiled, persisted.Deployments, config.DiscoveryCredentialsFromState(keys, persisted).Env())
 	persisted.ConfigVersion = 2
 	persisted.Deployments = deployments
 	persisted.Routing = config.BuildRoutingPolicyFromDeployments(deployments)
