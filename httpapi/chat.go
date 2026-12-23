@@ -323,6 +323,11 @@ func parseContent(raw json.RawMessage) (string, []engine.ContentPart, error) {
 		case p.Type == "refusal":
 			parts = append(parts, engine.ContentPart{Type: "text", Text: p.Refusal})
 		case p.Type == "image_url" && p.ImageURL != nil:
+			// Relay takes anything else for a path and reads the file, which is
+			// meant for the program it is embedded in, not for remote clients.
+			if url := p.ImageURL.URL; !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "data:") {
+				return "", nil, errors.New("image_url.url must be an http, https or data URL")
+			}
 			parts = append(parts, engine.ContentPart{Type: "image_url", ImageURL: p.ImageURL})
 		case p.Type == "input_audio" && p.InputAudio != nil:
 			parts = append(parts, engine.ContentPart{Type: "input_audio", InputAudio: p.InputAudio})

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -414,6 +415,30 @@ func upstream(t *testing.T, script func(w http.ResponseWriter, r *http.Request))
 	return New(eng)
 }
 
+// builtInUpstream is a gateway to a built-in provider that the handler plays.
+func builtInUpstream(t *testing.T, provider, keyEnv, model string, handler http.HandlerFunc) http.Handler {
+	t.Helper()
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	secrets := &credentials.MapStore{}
+	if err := secrets.Set(t.Context(), credentials.AccountForEnv(keyEnv), "synthetic-key-1234567890"); err != nil {
+		t.Fatal(err)
+	}
+	eng, err := engine.New(engine.Options{StateDir: t.TempDir(), SecretStore: secrets})
+	if err != nil {
+		t.Fatal(err)
+	}
+	models := catalog.SeedCatalog()
+	if err := catalog.WriteCatalogCache(eng.StatePaths().Catalog, &models); err != nil {
+		t.Fatal(err)
+	}
+	state := fmt.Sprintf(`{"active_provider":%[1]q,"active_model":%[2]q,"deployments":{"%[1]s-direct":{"base_url":%[3]q}}}`, provider, model, server.URL)
+	if err := os.WriteFile(eng.StatePaths().ProviderConfig, []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return New(eng)
+}
+
 // These run the whole path: HTTP request, engine, OpenAI adapter, SSE parser
 // and back to OpenAI chunks.
 func TestGatewayStreamsThroughTheEngine(t *testing.T) {
@@ -529,7 +554,7 @@ func TestToolResultsReachTheProviderOnce(t *testing.T) {
 func TestThoughtSignaturesSurviveTheGateway(t *testing.T) {
 	const signature = `{"google":{"thought_signature":"c2lnbmF0dXJl"}}`
 	var received []string
-	gemini := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	gateway := builtInUpstream(t, "gemini", "GEMINI_API_KEY", "google/gemini-2.0-flash", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		received = append(received, string(body))
 		call := `[{"index":0,"id":"call-1","type":"function","function":{"name":"list","arguments":"{}"},"extra_content":` + signature + `}]`
@@ -538,25 +563,7 @@ func TestThoughtSignaturesSurviveTheGateway(t *testing.T) {
 			return
 		}
 		_, _ = io.WriteString(w, `{"choices":[{"message":{"tool_calls":`+call+`},"finish_reason":"tool_calls"}]}`)
-	}))
-	t.Cleanup(gemini.Close)
-	secrets := &credentials.MapStore{}
-	if err := secrets.Set(t.Context(), credentials.AccountForEnv("GEMINI_API_KEY"), "synthetic-gemini-key-1234567890"); err != nil {
-		t.Fatal(err)
-	}
-	eng, err := engine.New(engine.Options{StateDir: t.TempDir(), SecretStore: secrets})
-	if err != nil {
-		t.Fatal(err)
-	}
-	models := catalog.SeedCatalog()
-	if err := catalog.WriteCatalogCache(eng.StatePaths().Catalog, &models); err != nil {
-		t.Fatal(err)
-	}
-	state := `{"active_provider":"gemini","active_model":"google/gemini-2.0-flash","deployments":{"gemini-direct":{"base_url":"` + gemini.URL + `"}}}`
-	if err := os.WriteFile(eng.StatePaths().ProviderConfig, []byte(state), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gateway := New(eng)
+	})
 
 	const question = `{"role":"user","content":"what is here?"}`
 	complete := post(t, gateway, "/v1/chat/completions", `{"model":"google/gemini-2.0-flash","messages":[`+question+`]}`)
@@ -677,6 +684,40 @@ func TestProviderFailuresKeepTheirMeaning(t *testing.T) {
 				t.Errorf("HTTP %d %s, stream %s: %d requests, then %d %s; want %d %s with the provider's message",
 					tc.status, tc.body, stream, requests, rec.Code, rec.Body, tc.want, tc.code)
 			}
+		}
+	}
+}
+
+// Relay reads local pictures for the program it is embedded in. A gateway
+// client must not get at the files of the machine that Relay runs on.
+func TestImagePathsAreNotReadFromTheServer(t *testing.T) {
+	const secret = "picture on the server"
+	path := filepath.Join(t.TempDir(), "secret.png")
+	if err := os.WriteFile(path, []byte(secret), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var received string
+	gateway := builtInUpstream(t, "anthropic", "ANTHROPIC_API_KEY", "anthropic/claude-opus-4-6", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		received = string(body)
+		_, _ = io.WriteString(w, `{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}`)
+	})
+	ask := func(url string) *httptest.ResponseRecorder {
+		received = ""
+		return post(t, gateway, "/v1/chat/completions", `{"model":"anthropic/claude-opus-4-6","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"`+url+`"}}]}]}`)
+	}
+	for _, url := range []string{path, "file://" + path, "missing.png", ""} {
+		rec := ask(url)
+		if rec.Code != http.StatusBadRequest || received != "" {
+			t.Errorf("%q: status %d %s, sent to the provider: %s", url, rec.Code, rec.Body, received)
+		}
+		if strings.Contains(received, base64.StdEncoding.EncodeToString([]byte(secret))) {
+			t.Errorf("%q: the file was sent to the provider", url)
+		}
+	}
+	for _, url := range []string{"https://example.test/a.png", "data:image/png;base64,UElDVFVSRQ=="} {
+		if rec := ask(url); rec.Code != http.StatusOK || !strings.Contains(received, url[strings.LastIndexAny(url, ",/")+1:]) {
+			t.Errorf("%q: status %d %s, sent to the provider: %s", url, rec.Code, rec.Body, received)
 		}
 	}
 }
