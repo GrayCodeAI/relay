@@ -132,6 +132,12 @@ func (e *Engine) SetActiveProvider(ctx context.Context, providerID string) error
 	if err != nil {
 		return &Error{Code: ErrorInternal, Operation: "set_active_provider", Provider: providerID, Message: err.Error(), Cause: err}
 	}
+	if NormalizeProviderID(config.ActiveProvider(cfg)) != providerID {
+		// A model that only the former provider offers would keep requests there.
+		if compiled, _ := e.loadCatalog(ctx, false); !providerModelAvailable(compiled, providerID, config.ActiveModel(cfg)) {
+			cfg.ActiveModel = ""
+		}
+	}
 	config.SetActiveProvider(cfg, providerID)
 	if err := e.saveProviderConfig(ctx, cfg); err != nil {
 		return &Error{Code: ErrorInternal, Operation: "set_active_provider", Provider: providerID, Message: err.Error(), Cause: err}

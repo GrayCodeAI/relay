@@ -433,6 +433,20 @@ func (e *Engine) resolveSelection(ctx context.Context, req SelectionRequest) (Ro
 			return selection, ReasonCapabilities, nil
 		}
 	}
+	if selection.Model == "" && selection.Provider != "" {
+		own := req
+		own.Preference.PreferredProvider = selection.Provider
+		if modelID, _ := selectCompatibleModel(compiled, own, cfg.Deployments); modelID != "" {
+			selection.Model = modelID
+			return selection, ReasonCapabilities, nil
+		}
+		if e.isPrivateProvider(selection.Provider) {
+			return Route{}, "", &Error{
+				Code: ErrorModelUnavailable, Operation: "resolve", Provider: selection.Provider,
+				Message: fmt.Sprintf("relay engine: no model is chosen for %q, and its requests are not sent to another provider", selection.Provider),
+			}
+		}
+	}
 	modelID, providerID := selectCompatibleModel(compiled, req, cfg.Deployments)
 	if modelID == "" {
 		return Route{}, "", &Error{Code: ErrorCapabilityMismatch, Operation: "resolve", Message: "relay engine: no model of a configured provider satisfies the requested capabilities"}

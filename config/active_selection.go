@@ -14,7 +14,10 @@ func ActiveModel(cfg *ProviderConfig) string {
 	if m := AsNonEmptyString(cfg.ActiveModel); m != "" {
 		return m
 	}
-	provider := DefaultProviderFromConfig(cfg)
+	provider := AsNonEmptyString(cfg.ActiveProvider)
+	if provider == "" {
+		provider = DefaultProviderFromConfig(cfg)
+	}
 	if provider == "" {
 		return ""
 	}
