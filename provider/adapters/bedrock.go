@@ -2,6 +2,7 @@ package adapters
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -184,8 +185,8 @@ func (c *BedrockClient) StreamChat(ctx context.Context, messages []core.RelayMes
 		// Tool input streams as fragments after the block starts, so a call is
 		// complete, and safe to hand to the host, only when its block stops.
 		type toolAccum struct {
-			call core.ToolCall
-			args strings.Builder
+			id, name, input string
+			args            strings.Builder
 		}
 		tools := make(map[int]*toolAccum)
 
@@ -252,9 +253,9 @@ func (c *BedrockClient) StreamChat(ctx context.Context, messages []core.RelayMes
 				}
 			case "content_block_start":
 				if chunk.ContentBlock != nil && chunk.ContentBlock.Type == "tool_use" {
-					tool := &toolAccum{call: core.ToolCall{ID: chunk.ContentBlock.ID, Name: chunk.ContentBlock.Name}}
-					_ = json.Unmarshal(chunk.ContentBlock.Input, &tool.call.Arguments)
-					tools[chunk.Index] = tool
+					tools[chunk.Index] = &toolAccum{
+						id: chunk.ContentBlock.ID, name: chunk.ContentBlock.Name, input: string(chunk.ContentBlock.Input),
+					}
 				}
 			case "content_block_stop":
 				tool := tools[chunk.Index]
@@ -262,22 +263,10 @@ func (c *BedrockClient) StreamChat(ctx context.Context, messages []core.RelayMes
 					continue
 				}
 				delete(tools, chunk.Index)
-				event := core.RelayStreamEvent{Type: "tool_call", ToolCall: &tool.call}
-				if raw := strings.TrimSpace(tool.args.String()); raw != "" {
-					tool.call.Arguments = nil
-					if err := json.Unmarshal([]byte(raw), &tool.call.Arguments); err != nil {
-						event = core.RelayStreamEvent{Type: "error", Error: fmt.Sprintf("invalid tool call JSON for %s: %v", tool.call.Name, err)}
-					}
-				}
-				if tool.call.Arguments == nil {
-					tool.call.Arguments = map[string]interface{}{}
-				}
+				call := core.NewToolCall(tool.id, tool.name, cmp.Or(tool.args.String(), tool.input))
 				select {
-				case ch <- event:
+				case ch <- core.RelayStreamEvent{Type: "tool_call", ToolCall: &call}:
 				case <-streamCtx.Done():
-					return
-				}
-				if event.Type == "error" {
 					return
 				}
 			case "message_delta":

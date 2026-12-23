@@ -1,6 +1,7 @@
 package adapters
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -106,5 +107,45 @@ func TestEveryFormatSendsAnObjectForMissingArguments(t *testing.T) {
 		if !strings.Contains(body, want) || strings.Contains(body, "null") {
 			t.Errorf("%s: the call without arguments was sent as %s", format, body)
 		}
+	}
+}
+
+// The token limit can fall inside a tool call. The host then needs the call,
+// marked as broken, and the reason why; failing the whole turn loses both.
+func TestCutOffToolCallDoesNotFailTheStream(t *testing.T) {
+	chunks := []string{
+		`{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call-1","name":"write","input":{}}}`,
+		`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\": \"/tmp/x"}}`,
+		`{"type":"content_block_stop","index":0}`,
+		`{"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":20}}`,
+		`{"type":"message_stop"}`,
+	}
+	for name, client := range anthropicClients() {
+		t.Run(name, func(t *testing.T) {
+			provider := client(&http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(anthropicStream(name, chunks)))}, nil
+			})})
+			stream, err := provider.StreamChat(context.Background(), []core.RelayMessage{{Role: "user", Content: "go"}}, core.ChatOptions{Model: "model"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stream.Close()
+			var calls []core.ToolCall
+			stop := ""
+			for ev := range stream.Events {
+				switch ev.Type {
+				case "tool_call":
+					calls = append(calls, *ev.ToolCall)
+				case "done":
+					stop = ev.StopReason
+				case "error":
+					t.Errorf("the stream failed: %s", ev.Error)
+				}
+			}
+			want := []core.ToolCall{{ID: "call-1", Name: "write", Arguments: map[string]any{"_raw": `{"path": "/tmp/x`}}}
+			if !reflect.DeepEqual(calls, want) || stop != "max_tokens" {
+				t.Errorf("calls = %+v, stop reason %q; want %+v and max_tokens", calls, stop, want)
+			}
+		})
 	}
 }

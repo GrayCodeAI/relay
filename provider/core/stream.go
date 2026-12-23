@@ -668,25 +668,10 @@ func ProcessAnthropicStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEve
 				case "content_block_stop":
 					delete(blockTypes, ae.Index)
 					if currentTool != nil {
-						rawJSON := currentTool.jsonBuf.String()
-						if strings.TrimSpace(rawJSON) == "" {
-							// A tool called without arguments streams no
-							// argument fragments; its input is an empty object.
-							rawJSON = "{}"
-						}
-						var args map[string]interface{}
-						if err := json.Unmarshal([]byte(rawJSON), &args); err != nil {
-							logger.Warn("invalid tool call JSON accumulated", "tool", currentTool.name, "error", err)
-							Emit(ctx, ch, RelayStreamEvent{
-								Type:  "error",
-								Error: fmt.Sprintf("invalid tool call JSON for %s: %v", currentTool.name, err),
-							})
-						} else {
-							Emit(ctx, ch, RelayStreamEvent{
-								Type:     "tool_call",
-								ToolCall: &ToolCall{ID: currentTool.id, Name: currentTool.name, Arguments: args},
-							})
-						}
+						// A tool called without arguments streams none, and the
+						// token limit can cut them off. Neither is a failure.
+						call := NewToolCall(currentTool.id, currentTool.name, currentTool.jsonBuf.String())
+						Emit(ctx, ch, RelayStreamEvent{Type: "tool_call", ToolCall: &call})
 						currentTool = nil
 					}
 

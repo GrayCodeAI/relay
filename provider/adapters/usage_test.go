@@ -26,23 +26,7 @@ func TestAnthropicUsageIncludesCachedInput(t *testing.T) {
 		`{"type":"message_stop"}`,
 	}
 	want := core.RelayUsage{PromptTokens: 9450, CompletionTokens: 20, TotalTokens: 9470, CacheCreationTokens: 400, CacheReadTokens: 9000, ThinkingTokens: 5}
-	for name, client := range map[string]func(*http.Client) core.Provider{
-		"anthropic": func(h *http.Client) core.Provider {
-			c := NewAnthropicClient("key", "https://provider.test")
-			c.SetHTTPClient(h)
-			return c
-		},
-		"bedrock": func(h *http.Client) core.Provider {
-			c := NewBedrockClient("id", "secret", "", "us-east-1")
-			c.SetHTTPClient(h)
-			return c
-		},
-		"vertex": func(h *http.Client) core.Provider {
-			c := NewVertexClient("project", "us-east5", "token")
-			c.SetHTTPClient(h)
-			return c
-		},
-	} {
+	for name, client := range anthropicClients() {
 		t.Run(name, func(t *testing.T) {
 			body := []byte(reply)
 			provider := client(&http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
@@ -57,14 +41,7 @@ func TestAnthropicUsageIncludesCachedInput(t *testing.T) {
 				t.Errorf("usage = %+v, want %+v", *resp.Usage, want)
 			}
 
-			body = nil
-			for _, chunk := range chunks {
-				if name == "bedrock" {
-					body = append(body, buildEventStreamFrame(chunk)...)
-				} else {
-					body = append(body, "data: "+chunk+"\n\n"...)
-				}
-			}
+			body = anthropicStream(name, chunks)
 			stream, err := provider.StreamChat(context.Background(), question, core.ChatOptions{Model: "model"})
 			if err != nil {
 				t.Fatal(err)

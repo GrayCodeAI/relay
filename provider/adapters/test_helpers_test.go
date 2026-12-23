@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"sync"
 	"sync/atomic"
+
+	"github.com/GrayCodeAI/relay/provider/core"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -60,4 +62,37 @@ func (r *blockingReadCloser) Close() error {
 		close(r.closed)
 	}
 	return nil
+}
+
+// anthropicClients builds every client that speaks the Messages API.
+func anthropicClients() map[string]func(*http.Client) core.Provider {
+	return map[string]func(*http.Client) core.Provider{
+		"anthropic": func(h *http.Client) core.Provider {
+			c := NewAnthropicClient("key", "https://provider.test")
+			c.SetHTTPClient(h)
+			return c
+		},
+		"bedrock": func(h *http.Client) core.Provider {
+			c := NewBedrockClient("id", "secret", "", "us-east-1")
+			c.SetHTTPClient(h)
+			return c
+		},
+		"vertex": func(h *http.Client) core.Provider {
+			c := NewVertexClient("project", "us-east5", "token")
+			c.SetHTTPClient(h)
+			return c
+		},
+	}
+}
+
+// anthropicStream encodes the events of a Messages API stream for a client.
+func anthropicStream(client string, events []string) (body []byte) {
+	for _, event := range events {
+		if client == "bedrock" {
+			body = append(body, buildEventStreamFrame(event)...)
+		} else {
+			body = append(body, "data: "+event+"\n\n"...)
+		}
+	}
+	return body
 }
