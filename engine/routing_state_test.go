@@ -161,6 +161,39 @@ func TestTheChosenCloudPlatformServesTheRequest(t *testing.T) {
 	}
 }
 
+// Azure, Bedrock and Vertex serve other companies' models. Choosing one of them
+// must not send the request to the company that made the model.
+func TestAChosenCloudPlatformGoesBeforeTheModelsMaker(t *testing.T) {
+	for _, tt := range []struct{ provider, model, want string }{
+		{"azure", "openai/gpt-4o", "openai-azure"},
+		{"bedrock", "anthropic/claude-opus-4-6", "anthropic-bedrock"},
+		{"vertex", "anthropic/claude-opus-4-6", "anthropic-vertex"},
+	} {
+		t.Run(tt.provider, func(t *testing.T) {
+			f := newRoutingFixture(t)
+			for _, env := range []string{"ANTHROPIC_API_KEY", "AZURE_OPENAI_API_KEY", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "VERTEX_ACCESS_TOKEN"} {
+				f.secrets[env] = "synthetic-secret-1234567890"
+			}
+			f.config.Deployments["openai-azure"] = config.DeploymentConfig{
+				Endpoint: "http://127.0.0.1:1", ModelMappings: map[string]string{sharedModel: "my-gpt-4o"},
+			}
+			f.config.Deployments["anthropic-bedrock"] = config.DeploymentConfig{Region: "us-east-1"}
+			f.config.Deployments["anthropic-vertex"] = config.DeploymentConfig{Region: "us-east5", ProjectID: "my-project"}
+			decision, err := f.engine(t, Options{}).ExplainRoute(context.Background(), SelectionRequest{
+				Preference: Preference{PreferredProvider: tt.provider, PreferredModelID: tt.model},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, option := range decision.Candidates {
+				if first := option.Stage == 0; first != (option.DeploymentID == tt.want) {
+					t.Errorf("candidate %d is %s in stage %d; only %s belongs in the first stage", i, option.DeploymentID, option.Stage, tt.want)
+				}
+			}
+		})
+	}
+}
+
 func TestAPolicyForTheExactModelOutranksTheSavedProvider(t *testing.T) {
 	f := newRoutingFixture(t)
 	f.configure("openrouter")
