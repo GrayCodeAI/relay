@@ -522,11 +522,15 @@ func (c *ConcentrateResponsesClient) extractOutputText(output []outputItem) stri
 }
 
 func concentrateFinishReason(resp responsesResponse) string {
-	if resp.IncompleteDetails != nil && resp.IncompleteDetails.Reason != "" {
-		if resp.IncompleteDetails.Reason == "max_output_tokens" {
-			return "length"
-		}
-		return resp.IncompleteDetails.Reason
+	reason := ""
+	if resp.IncompleteDetails != nil {
+		reason = resp.IncompleteDetails.Reason
+	}
+	switch {
+	case reason == "max_output_tokens", reason == "" && resp.Status == "incomplete":
+		return "length" // the word that hosts know
+	case reason != "":
+		return reason
 	}
 	for _, item := range resp.Output {
 		if item.Type == "function_call" {

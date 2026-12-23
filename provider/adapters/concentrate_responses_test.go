@@ -646,6 +646,22 @@ func concentrateAnswers(t *testing.T, terminalEvent, response string) map[string
 	return map[string]core.RelayResponse{"complete": *complete, "streamed": streamed}
 }
 
+// The Responses API has a word of its own for the token limit. Hosts know
+// "length" and "max_tokens" and take every other reason for a finished answer.
+func TestConcentrateReportsACutOffAnswer(t *testing.T) {
+	for details, want := range map[string]string{
+		`{"reason":"max_output_tokens"}`: "length",
+		`{"reason":"content_filter"}`:    "content_filter",
+		`null`:                           "length",
+	} {
+		for mode, answer := range concentrateAnswers(t, "response.incomplete", `{"status":"incomplete","incomplete_details":`+details+`,"output":[{"type":"message","content":[{"type":"output_text","text":"cut o"}]}]}`) {
+			if answer.FinishReason != want {
+				t.Errorf("%s, details %s: finish reason %q, want %q", mode, details, answer.FinishReason, want)
+			}
+		}
+	}
+}
+
 // Reasoning models put a reasoning item, whose summary is a list, before the
 // message.
 func TestConcentrateReadsAnswersWithReasoning(t *testing.T) {
