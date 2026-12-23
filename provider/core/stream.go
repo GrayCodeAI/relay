@@ -885,7 +885,10 @@ func partialSuffixLen(s, tag string) int {
 // Also instruments TTFT (time-to-first-token) and runs a RepeatDetector to
 // synthesise a finish_reason:"repeat" event when the stream loops.
 func ProcessOpenAIStream(ctx context.Context, sseEvents <-chan SSEEvent, logger *slog.Logger) <-chan RelayStreamEvent {
-	return ProcessOpenAIStreamWithOpts(ctx, sseEvents, logger, DefaultRepeatDetector(), time.Now())
+	// Little text is no proof of a loop: an answer that opens with a separator
+	// line or a small table is mostly repetition at first.
+	repeat := &RepeatDetector{MinLength: 2000}
+	return ProcessOpenAIStreamWithOpts(ctx, sseEvents, logger, repeat, time.Now())
 }
 
 func ProcessOpenAIStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEvent, logger *slog.Logger, repeat *RepeatDetector, start time.Time) <-chan RelayStreamEvent {

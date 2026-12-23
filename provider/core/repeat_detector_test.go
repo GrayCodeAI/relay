@@ -1,6 +1,8 @@
 package core
 
 import (
+	"context"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -105,5 +107,57 @@ func TestRepeatDetector_AddAndFeedConsistent(t *testing.T) {
 	}
 	if rdAdd.IsRepeating() != rdFeed.IsRepeating() {
 		t.Errorf("Add IsRepeating %v != Feed IsRepeating %v", rdAdd.IsRepeating(), rdFeed.IsRepeating())
+	}
+}
+
+// streamedAnswer sends text through the OpenAI stream in small pieces and
+// returns what a caller gets, with the stop reason.
+func streamedAnswer(t *testing.T, text string) (got, stop string) {
+	t.Helper()
+	events := make(chan SSEEvent)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		defer close(events)
+		send := func(data string) {
+			select {
+			case events <- SSEEvent{Data: data}:
+			case <-ctx.Done():
+			}
+		}
+		for len(text) > 0 {
+			n := min(4, len(text))
+			send(fmt.Sprintf(`{"choices":[{"delta":{"content":%q},"finish_reason":null}]}`, text[:n]))
+			text = text[n:]
+		}
+		send(`{"choices":[{"delta":{},"finish_reason":"stop"}]}`)
+		send(`[DONE]`)
+	}()
+	var out strings.Builder
+	for event := range ProcessOpenAIStream(ctx, events, testLogger()) {
+		out.WriteString(event.Content)
+		if event.Type == "done" {
+			stop = event.StopReason
+		}
+	}
+	return out.String(), stop
+}
+
+// Separator lines and small tables are no loop, even at the very start, where
+// they are most of the answer.
+func TestOpenAIStreamKeepsAnswersWithRepetitiveParts(t *testing.T) {
+	t.Parallel()
+	for _, opening := range []string{
+		"Here is the file:\n\n```\n" + strings.Repeat("=", 80) + "\n",
+		"| a | b | c |\n|---|---|---|\n" + strings.Repeat("| 0 | 0 | 0 |\n", 20),
+	} {
+		answer := opening + "And that is the end of the answer."
+		if got, stop := streamedAnswer(t, answer); got != answer || stop != "stop" {
+			t.Errorf("got %d of %d characters and the stop reason %q:\n%s", len(got), len(answer), stop, got)
+		}
+	}
+	stuck := strings.Repeat("I will now fix it. ", 1000)
+	if got, stop := streamedAnswer(t, stuck); len(got) == len(stuck) || stop != "repeat" {
+		t.Errorf("a model that repeats itself was not stopped: %d characters, stop reason %q", len(got), stop)
 	}
 }
