@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/GrayCodeAI/relay/catalog/live"
@@ -86,12 +87,15 @@ func FetchLiveProviderCatalogWithContext(ctx context.Context, env map[string]str
 
 			canonicalID := canonicalModelIDForLiveEntry(providerID, entry)
 
-			cat.Models[canonicalID] = Model{
-				ID:            canonicalID,
-				ProviderID:    providerID,
-				Name:          name,
-				ContextWindow: entry.ContextWindow,
-				MaxOutput:     entry.MaxOutput,
+			// A gateway doesn't replace the answer of the model's own provider.
+			if _, listed := cat.Models[canonicalID]; !listed || strings.HasPrefix(canonicalID, canonicalProviderID(providerID)+"/") {
+				cat.Models[canonicalID] = Model{
+					ID:            canonicalID,
+					ProviderID:    providerID,
+					Name:          name,
+					ContextWindow: entry.ContextWindow,
+					MaxOutput:     entry.MaxOutput,
+				}
 			}
 			cat.Aliases[entryID] = canonicalID
 

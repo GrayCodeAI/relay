@@ -1,10 +1,12 @@
 package discover
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/GrayCodeAI/relay/catalog"
@@ -133,6 +135,7 @@ func run(ctx context.Context, opts Options) (*catalog.RefreshResult, error) {
 			keepModelIDs(&v1Catalog, saved)
 		}
 		keepModelIDs(&v1Catalog, base)
+		keepKnownDetails(&v1Catalog, base)
 		if liveEnrichmentSucceeded(enrichment) {
 			base = MergeCatalogWithPolicy(base, &v1Catalog, MergePolicy{
 				PreferLive:                 true,
@@ -222,7 +225,9 @@ func keepModelIDs(list, known *catalog.Catalog) {
 			model.ID, model.ProviderID = id, known.Models[id].ProviderID
 			list.Offerings[i].CanonicalModelID = id
 		}
-		models[model.ID] = model
+		if _, listed := models[model.ID]; !listed || fromOwnProvider(model) {
+			models[model.ID] = model
+		}
 	}
 	list.Models = models
 	for alias, id := range list.Aliases {
@@ -231,6 +236,54 @@ func keepModelIDs(list, known *catalog.Catalog) {
 		}
 	}
 	maps.Copy(list.Aliases, renamed)
+}
+
+// fromOwnProvider reports whether a listed model is described by the company
+// that serves it, not by a gateway that offers it too.
+func fromOwnProvider(model catalog.Model) bool {
+	return strings.HasPrefix(model.ID, catalog.CanonicalProviderID(model.ProviderID)+"/")
+}
+
+// unnamed reports whether a list gave only the id of a model.
+func unnamed(model catalog.Model) bool {
+	return model.Name == model.ID || strings.HasSuffix(model.ID, "/"+model.Name)
+}
+
+// keepKnownDetails fills what a provider's API leaves out, often everything but
+// the id, with what known says about the same model. A gateway's answer about
+// another company's model only fills gaps itself.
+func keepKnownDetails(list, known *catalog.Catalog) {
+	for id, model := range list.Models {
+		other, ok := known.Models[id]
+		if !ok {
+			continue
+		}
+		if !fromOwnProvider(model) {
+			model, other = other, model
+		}
+		if unnamed(model) && !unnamed(other) {
+			model.Name = other.Name
+		}
+		model.Family = cmp.Or(model.Family, other.Family)
+		model.ContextWindow = cmp.Or(model.ContextWindow, other.ContextWindow)
+		model.MaxOutput = cmp.Or(model.MaxOutput, other.MaxOutput)
+		if len(model.Aliases) == 0 {
+			model.Aliases = other.Aliases
+		}
+		list.Models[id] = model
+	}
+	offerings := make(map[string]catalog.ModelOffering, len(known.Offerings))
+	for _, offering := range known.Offerings {
+		offerings[offering.ID] = offering
+	}
+	for i, offering := range list.Offerings {
+		if before, ok := offerings[offering.ID]; ok {
+			if offering.Pricing.Status == catalog.PricingUnknown {
+				list.Offerings[i].Pricing = before.Pricing
+			}
+			list.Offerings[i].Capabilities = mergeCapabilities(before.Capabilities, offering.Capabilities)
+		}
+	}
 }
 
 func liveEnrichmentSucceeded(enrichment []catalog.LiveProviderEnrichment) bool {
