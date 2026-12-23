@@ -148,7 +148,7 @@ func (c *GeminiClient) StreamChat(ctx context.Context, messages []core.RelayMess
 	c.setHeaders(req)
 	req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
 
-	resp, err := core.DoWithRetry(streamCtx, c.httpClient, req, c.retry, c.logger)
+	resp, err := core.DoWithRetry(streamCtx, core.StreamClient(c.httpClient), req, c.retry, c.logger)
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("relay: gemini stream request failed: %w", err)

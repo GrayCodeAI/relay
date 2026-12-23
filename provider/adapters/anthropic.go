@@ -596,7 +596,7 @@ func (c *AnthropicClient) Chat(ctx context.Context, messages []core.RelayMessage
 	}
 	c.logger.Debug("anthropic chat", "model", opts.Model, "caching", opts.EnableCaching)
 
-	resp, err := c.doRequestWithMimoAuthRetry(ctx, req, body)
+	resp, err := c.doRequestWithMimoAuthRetry(ctx, c.httpClient, req, body)
 	if err != nil {
 		return nil, fmt.Errorf("relay: anthropic request failed: %w", err)
 	}
@@ -640,7 +640,7 @@ func (c *AnthropicClient) StreamChat(ctx context.Context, messages []core.RelayM
 		return nil, err
 	}
 
-	resp, err := c.doRequestWithMimoAuthRetry(streamCtx, req, body)
+	resp, err := c.doRequestWithMimoAuthRetry(streamCtx, core.StreamClient(c.httpClient), req, body)
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("relay: anthropic stream request failed: %w", err)
@@ -668,8 +668,8 @@ func (c *AnthropicClient) StreamChat(ctx context.Context, messages []core.RelayM
 	return core.CoordinateStreamResult(ctx, result), nil
 }
 
-func (c *AnthropicClient) doRequestWithMimoAuthRetry(ctx context.Context, req *http.Request, body []byte) (*http.Response, error) {
-	return doWithMimoAuthRetry(ctx, c.httpClient, c.retry, c.logger, c.useMimoAuth, req, body, func(req2 *http.Request) {
+func (c *AnthropicClient) doRequestWithMimoAuthRetry(ctx context.Context, client *http.Client, req *http.Request, body []byte) (*http.Response, error) {
+	return doWithMimoAuthRetry(ctx, client, c.retry, c.logger, c.useMimoAuth, req, body, func(req2 *http.Request) {
 		req2.Header.Set("Content-Type", "application/json")
 		req2.Header.Set("Authorization", "Bearer "+c.apiKey)
 		req2.Header.Set("Anthropic-Version", c.version)
@@ -759,7 +759,7 @@ func (c *AnthropicClient) CountTokens(ctx context.Context, messages []core.Relay
 	c.setHeaders(req)
 	req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
 
-	resp, err := c.doRequestWithMimoAuthRetry(ctx, req, body)
+	resp, err := c.doRequestWithMimoAuthRetry(ctx, c.httpClient, req, body)
 	if err != nil {
 		return nil, fmt.Errorf("relay: anthropic count_tokens failed: %w", err)
 	}

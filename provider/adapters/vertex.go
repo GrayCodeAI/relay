@@ -130,7 +130,7 @@ func (c *VertexClient) StreamChat(ctx context.Context, messages []core.RelayMess
 	req.Header.Set("Accept", "text/event-stream")
 	req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
 
-	resp, err := core.DoWithRetry(streamCtx, c.httpClient, req, c.retry, c.logger)
+	resp, err := core.DoWithRetry(streamCtx, core.StreamClient(c.httpClient), req, c.retry, c.logger)
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("relay: vertex stream request failed: %w", err)

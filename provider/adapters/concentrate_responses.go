@@ -254,7 +254,7 @@ func (c *ConcentrateResponsesClient) StreamChat(ctx context.Context, messages []
 	httpReq.Header.Set("User-Agent", "relay-model-catalog/1.0")
 	httpReq.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
 
-	resp, err := core.DoWithRetry(streamCtx, c.httpClient, httpReq, c.retry, c.logger)
+	resp, err := core.DoWithRetry(streamCtx, core.StreamClient(c.httpClient), httpReq, c.retry, c.logger)
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("concentrate: stream request failed: %w", err)

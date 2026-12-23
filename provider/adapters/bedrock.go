@@ -149,7 +149,7 @@ func (c *BedrockClient) StreamChat(ctx context.Context, messages []core.RelayMes
 		return nil, err
 	}
 
-	resp, err := core.DoWithRetry(streamCtx, c.httpClient, req, c.retry, c.logger) //nolint:bodyclose // closed in goroutine for streaming
+	resp, err := core.DoWithRetry(streamCtx, core.StreamClient(c.httpClient), req, c.retry, c.logger) //nolint:bodyclose // closed in goroutine for streaming
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("relay: bedrock stream request failed: %w", err)

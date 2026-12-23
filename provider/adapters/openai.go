@@ -80,8 +80,8 @@ func (c *OpenAIClient) setBearerHeaders(req *http.Request) {
 }
 
 // doRequestWithMimoAuthRetry runs the HTTP request; on 401 with MiMo api-key auth, retries once with Bearer.
-func (c *OpenAIClient) doRequestWithMimoAuthRetry(ctx context.Context, req *http.Request, body []byte) (*http.Response, error) {
-	return doWithMimoAuthRetry(ctx, c.httpClient, c.retry, c.logger, c.useMimoAuth, req, body, c.setBearerHeaders)
+func (c *OpenAIClient) doRequestWithMimoAuthRetry(ctx context.Context, client *http.Client, req *http.Request, body []byte) (*http.Response, error) {
+	return doWithMimoAuthRetry(ctx, client, c.retry, c.logger, c.useMimoAuth, req, body, c.setBearerHeaders)
 }
 
 type (
@@ -600,7 +600,7 @@ func (c *OpenAIClient) Chat(ctx context.Context, messages []core.RelayMessage, o
 
 	c.logger.Debug("openai chat", "provider", c.providerName, "model", opts.Model, "base_url", c.baseURL)
 
-	resp, err := c.doRequestWithMimoAuthRetry(ctx, req, body)
+	resp, err := c.doRequestWithMimoAuthRetry(ctx, c.httpClient, req, body)
 	if err != nil {
 		return nil, fmt.Errorf("relay: %s request failed: %w", c.providerName, err)
 	}
@@ -651,7 +651,7 @@ func (c *OpenAIClient) StreamChat(ctx context.Context, messages []core.RelayMess
 		return nil, err
 	}
 
-	resp, err := c.doRequestWithMimoAuthRetry(streamCtx, req, body)
+	resp, err := c.doRequestWithMimoAuthRetry(streamCtx, core.StreamClient(c.httpClient), req, body)
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("relay: %s stream request failed: %w", c.providerName, err)

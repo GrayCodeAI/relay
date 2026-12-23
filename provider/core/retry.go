@@ -126,7 +126,8 @@ func WithoutRetries(ctx context.Context) context.Context {
 	return context.WithValue(ctx, withoutRetriesKey{}, true)
 }
 
-// DoWithRetry executes an HTTP request with retry logic.
+// DoWithRetry executes an HTTP request with retry logic. A request that ran
+// into the client's time limit is not repeated.
 //
 // Note: DoWithRetry operates at the transport layer, before
 // formatAPIError constructs *RelayError. Structured-error awareness
@@ -182,6 +183,7 @@ func DoWithRetry(ctx context.Context, httpClient *http.Client, req *http.Request
 			retryReq.Body = body
 		}
 
+		began := time.Now()
 		resp, err := httpClient.Do(retryReq)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -198,6 +200,11 @@ func DoWithRetry(ctx context.Context, httpClient *http.Client, req *http.Request
 			lastResp = nil
 			lastErr = err
 			logger.Warn("request failed", "attempt", attempt, "error", err)
+			// Whoever set the limit doesn't want to wait for it several times.
+			var silence *silenceError
+			if errors.As(err, &silence) || httpClient.Timeout > 0 && time.Since(began) >= httpClient.Timeout {
+				return nil, fmt.Errorf("relay: %s: %w", req.URL.Host, err)
+			}
 			continue
 		}
 

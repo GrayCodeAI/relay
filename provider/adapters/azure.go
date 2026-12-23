@@ -142,7 +142,7 @@ func (c *AzureClient) StreamChat(ctx context.Context, messages []core.RelayMessa
 
 	c.logger.Debug("azure stream", "model", opts.Model, "endpoint", c.endpoint)
 
-	resp, err := core.DoWithRetry(streamCtx, c.httpClient, req, c.retry, c.logger)
+	resp, err := core.DoWithRetry(streamCtx, core.StreamClient(c.httpClient), req, c.retry, c.logger)
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("relay: azure stream request failed: %w", err)
