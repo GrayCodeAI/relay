@@ -616,3 +616,42 @@ func TestConcentrateSSEReaderParsesEvents(t *testing.T) {
 		t.Fatalf("err = %v, want EOF", err)
 	}
 }
+
+// concentrateAnswers sends one question, complete and streamed.
+func concentrateAnswers(t *testing.T, terminalEvent, response string) map[string]core.RelayResponse {
+	t.Helper()
+	body := response
+	client := NewConcentrateResponsesClient("key", "https://provider.test/v1")
+	client.SetHTTPClient(&http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})})
+	question := []core.RelayMessage{{Role: "user", Content: "go"}}
+	complete, err := client.Chat(context.Background(), question, core.ChatOptions{Model: "model"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body = `data: {"type":"` + terminalEvent + `","response":` + response + "}\n\n"
+	stream, err := client.StreamChat(context.Background(), question, core.ChatOptions{Model: "model"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	var streamed core.RelayResponse
+	for ev := range stream.Events {
+		streamed.Usage = core.MergeUsage(streamed.Usage, ev.Usage)
+		if ev.Type == "done" {
+			streamed.FinishReason = ev.StopReason
+		}
+	}
+	return map[string]core.RelayResponse{"complete": *complete, "streamed": streamed}
+}
+
+// Reasoning models put a reasoning item, whose summary is a list, before the
+// message.
+func TestConcentrateReadsAnswersWithReasoning(t *testing.T) {
+	for mode, answer := range concentrateAnswers(t, "response.completed", `{"status":"completed","output":[{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"hm"}]},{"type":"message","content":[{"type":"output_text","text":"hi"}]}],"usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}`) {
+		if answer.Usage == nil || answer.Usage.TotalTokens != 5 || answer.FinishReason != "stop" {
+			t.Errorf("%s: answer = %+v, want its usage", mode, answer)
+		}
+	}
+}

@@ -136,7 +136,6 @@ type outputItem struct {
 	Status    string          `json:"status,omitempty"`
 	Role      string          `json:"role,omitempty"`
 	Content   []outputContent `json:"content,omitempty"`
-	Summary   string          `json:"summary,omitempty"`
 	Name      string          `json:"name,omitempty"`
 	CallID    string          `json:"call_id,omitempty"`
 	Arguments string          `json:"arguments,omitempty"`
