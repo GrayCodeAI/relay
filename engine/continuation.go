@@ -71,7 +71,10 @@ func streamWithContinuation(ctx context.Context, provider core.Provider, message
 				return
 			}
 
-			needsContinuation := terminal.StopReason == "max_tokens" || terminal.StopReason == "length"
+			// Without text there is nothing to continue: the limit went into
+			// thinking, and providers refuse an empty assistant message.
+			needsContinuation := (terminal.StopReason == "max_tokens" || terminal.StopReason == "length") &&
+				strings.TrimSpace(segment.String()) != ""
 			if !needsContinuation || hadToolCall || totalOutput >= maxTotalTokens || attempt >= maxContinuations {
 				_ = emitEngineEvent(streamCtx, out, terminal)
 				return
