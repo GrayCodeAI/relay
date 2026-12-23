@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"strings"
 	"testing"
 )
@@ -107,6 +108,27 @@ func TestRepeatDetector_AddAndFeedConsistent(t *testing.T) {
 	}
 	if rdAdd.IsRepeating() != rdFeed.IsRepeating() {
 		t.Errorf("Add IsRepeating %v != Feed IsRepeating %v", rdAdd.IsRepeating(), rdFeed.IsRepeating())
+	}
+}
+
+// The score is updated with every character instead of being counted again.
+func TestRepeatDetector_CountsDistinctSubstrings(t *testing.T) {
+	t.Parallel()
+	r := rand.New(rand.NewPCG(1, 2))
+	for alphabet := 1; alphabet <= 4; alphabet++ {
+		rd := DefaultRepeatDetector()
+		text, distinct := "", map[string]bool{}
+		for range 80 {
+			text += string(rune('a' + r.IntN(alphabet)))
+			rd.Feed(text[len(text)-1:])
+			for i := range text {
+				distinct[text[i:]] = true
+			}
+			n := len(text)
+			if got, want := rd.GetRepeatness(), float64(len(distinct))/float64(n*(n+1)/2); got != want {
+				t.Fatalf("%q: score = %v, want %v", text, got, want)
+			}
+		}
 	}
 }
 

@@ -98,6 +98,7 @@ type saState struct {
 type suffixAutomaton struct {
 	states []saState
 	last   int
+	unique int64 // number of distinct substrings
 }
 
 func (sa *suffixAutomaton) init() {
@@ -140,6 +141,8 @@ func (sa *suffixAutomaton) extend(c rune) {
 	if sa.states[cur].link == -1 {
 		sa.states[cur].link = 0
 	}
+	// A clone only splits a state's substrings, so cur brings all new ones.
+	sa.unique += int64(sa.states[cur].len - sa.states[sa.states[cur].link].len)
 	sa.last = cur
 }
 
@@ -151,12 +154,8 @@ func (sa *suffixAutomaton) repeatness() float64 {
 	if n == 0 {
 		return 1.0
 	}
-	var unique int64
-	for i := 1; i < len(sa.states); i++ {
-		unique += int64(sa.states[i].len - sa.states[sa.states[i].link].len)
-	}
 	total := int64(n) * int64(n+1) / 2
-	return float64(unique) / float64(total)
+	return float64(sa.unique) / float64(total)
 }
 
 // length returns the length of the longest suffix (the string fed so far).
