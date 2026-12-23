@@ -2,6 +2,9 @@ package core
 
 import (
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
 	"sync"
 	"testing"
 	"time"
@@ -96,5 +99,30 @@ func TestNewPooledHTTPClientSharesDefaultTransport(t *testing.T) {
 	tr := defaultTransport()
 	if c.Transport != tr {
 		t.Fatal("NewPooledHTTPClient does not use defaultTransport()")
+	}
+}
+
+// Networks that only let a proxy out set HTTPS_PROXY. Go reads it once, so the
+// request is made in a process of its own.
+func TestRequestsUseTheProxyOfTheEnvironment(t *testing.T) {
+	const child = "RELAY_TEST_PROXY_CHILD"
+	if os.Getenv(child) != "" {
+		resp, err := NewPooledHTTPClient(5 * time.Second).Get("http://provider.invalid/v1/models")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return
+	}
+	asked := make(chan string, 1)
+	proxy := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { asked <- r.URL.String() }))
+	defer proxy.Close()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$")
+	cmd.Env = append(os.Environ(), child+"=1", "HTTP_PROXY="+proxy.URL, "http_proxy="+proxy.URL, "NO_PROXY=", "no_proxy=")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the request did not go through the proxy: %v\n%s", err, out)
+	}
+	if got := <-asked; got != "http://provider.invalid/v1/models" {
+		t.Fatalf("the proxy was asked for %q", got)
 	}
 }

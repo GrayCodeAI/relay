@@ -42,6 +42,7 @@ var (
 func defaultTransport() *http.Transport {
 	transportOnce.Do(func() {
 		sharedTransport = &http.Transport{
+			Proxy: http.ProxyFromEnvironment,
 			DialContext: (&net.Dialer{
 				Timeout:   10 * time.Second,
 				KeepAlive: 30 * time.Second,
