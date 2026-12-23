@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -200,7 +201,7 @@ func classifyProviderError(statusCode int, d ProviderErrorDetail) string {
 // the body was read cleanly.
 func FormatAPIError(provider, op string, statusCode int, requestID string, d ProviderErrorDetail, inner error) error {
 	detail := d.Message
-	if detail == "" {
+	if detail == "" && !strings.HasPrefix(strings.TrimSpace(d.Raw), "<") { // no HTML page of a proxy
 		detail = d.Raw
 	}
 	if d.Type != "" && d.Message != "" {
@@ -208,8 +209,8 @@ func FormatAPIError(provider, op string, statusCode int, requestID string, d Pro
 	}
 
 	hint := classifyProviderError(statusCode, d)
-	msg := detail
-	if hint != "" {
+	msg := cmp.Or(hint, detail)
+	if hint != "" && detail != "" {
 		msg = fmt.Sprintf("%s — %s", hint, detail)
 	}
 

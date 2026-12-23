@@ -206,10 +206,19 @@ func DoWithRetry(ctx context.Context, httpClient *http.Client, req *http.Request
 		}
 
 		lastResp = resp
-		lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
+		detail, readErr := ParseProviderError(resp.Body)
+		lastErr = FormatAPIError(req.URL.Host, "request", resp.StatusCode, ExtractRequestID(resp.Header), detail, readErr)
 		logger.Warn("retryable status", "attempt", attempt, "status", resp.StatusCode)
-		_ = resp.Body.Close()
 	}
 
+	// The provider's answer says whether waiting or paying helps, so callers
+	// get it as they would without retries.
+	var answer *RelayError
+	if errors.As(lastErr, &answer) {
+		if rc.MaxRetries > 0 {
+			answer.Message = fmt.Sprintf("max retries (%d) exceeded: %s", rc.MaxRetries, answer.Message)
+		}
+		return nil, answer
+	}
 	return nil, fmt.Errorf("relay: %s: max retries (%d) exceeded: %w", req.URL.Host, rc.MaxRetries, lastErr)
 }

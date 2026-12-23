@@ -633,3 +633,50 @@ func TestStreamUsageCoversEveryContinuation(t *testing.T) {
 		t.Errorf("%d requests, want 3 and %s in\n%s", requests, want, rec.Body)
 	}
 }
+
+// Overload and rate limits are retried first. The client must still learn what
+// the provider said, and whether waiting or paying helps.
+func TestProviderFailuresKeepTheirMeaning(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		body   string
+		want   int
+		code   string
+		text   string
+	}{
+		{429, `{"error":{"message":"Rate limit reached for requests"}}`, 429, "rate_limit_exceeded", "Rate limit reached for requests"},
+		{429, `{"error":{"message":"You exceeded your current quota, please check your plan.","code":"insufficient_quota"}}`, 429, "insufficient_quota", "please check your plan"},
+		// Google uses the same words for its limits per minute.
+		{429, `{"error":{"message":"You exceeded your current quota. Please retry in 1ms."}}`, 429, "rate_limit_exceeded", "Please retry in 1ms"},
+		{500, `{"error":{"message":"The server had an error"}}`, 502, "provider_unavailable", "The server had an error"},
+		{503, `{"error":{"message":"The model is overloaded"}}`, 502, "provider_unavailable", "The model is overloaded"},
+		{529, `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`, 502, "provider_unavailable", "overloaded_error"},
+	} {
+		requests := 0
+		gateway := upstream(t, func(w http.ResponseWriter, _ *http.Request) {
+			requests++
+			w.Header().Set("Retry-After", "0")
+			w.Header().Set("X-Request-Id", "req_123")
+			w.WriteHeader(tc.status)
+			_, _ = io.WriteString(w, tc.body)
+		})
+		for _, stream := range []string{"false", "true"} {
+			requests = 0
+			rec := post(t, gateway, "/v1/chat/completions", `{"model":"fake-model","stream":`+stream+`,"messages":[{"role":"user","content":"hi"}]}`)
+			var reply struct {
+				Error struct {
+					Code    string `json:"code"`
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil {
+				t.Fatalf("%s: %v", rec.Body, err)
+			}
+			if requests != 4 || rec.Code != tc.want || reply.Error.Code != tc.code ||
+				!strings.Contains(reply.Error.Message, tc.text) || !strings.Contains(reply.Error.Message, "req_123") {
+				t.Errorf("HTTP %d %s, stream %s: %d requests, then %d %s; want %d %s with the provider's message",
+					tc.status, tc.body, stream, requests, rec.Code, rec.Body, tc.want, tc.code)
+			}
+		}
+	}
+}

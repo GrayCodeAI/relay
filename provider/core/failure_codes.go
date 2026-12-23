@@ -129,7 +129,9 @@ func ClassifyFailureCode(statusCode int, d ProviderErrorDetail) FailureCode {
 	if types.IsContextWindowExceededError(combined) {
 		return FailureCodeContextWindowExceeded
 	}
-	if types.IsQuotaExceededError(combined) {
+	// Google uses the same words for its limits per minute, but then says when
+	// to come back. An empty account does not fill up by waiting.
+	if types.IsQuotaExceededError(combined) && (statusCode != http.StatusTooManyRequests || !retryDelayRe.MatchString(combined)) {
 		return FailureCodeQuota
 	}
 

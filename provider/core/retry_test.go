@@ -454,3 +454,34 @@ func TestBackoffDelayMaxCap(t *testing.T) {
 		t.Errorf("backoffDelay(20) = %v, should be capped at %v", delay, cfg.MaxDelay)
 	}
 }
+
+// The last answer explains the failure, whatever has become of it: providers
+// send JSON, proxies in front of them an HTML page or nothing.
+func TestDoWithRetryReturnsTheLastAnswer(t *testing.T) {
+	t.Parallel()
+	for body, want := range map[string]string{
+		`{"error":{"type":"overloaded_error","message":"Overloaded"}}`: "max retries (1) exceeded: provider-side error — usually transient, retry shortly — overloaded_error: Overloaded",
+		"upstream connect error": "max retries (1) exceeded: provider-side error — usually transient, retry shortly — upstream connect error",
+		"\n<!DOCTYPE html><html><head><title>502 Bad Gateway</title></head></html>": "max retries (1) exceeded: provider-side error — usually transient, retry shortly",
+		"": "max retries (1) exceeded: provider-side error — usually transient, retry shortly",
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("X-Request-Id", "req_1")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = io.WriteString(w, body)
+		}))
+		defer srv.Close()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = DoWithRetry(t.Context(), http.DefaultClient, req, NewRetryConfig(1, time.Millisecond, time.Millisecond, http.StatusBadGateway), slog.Default())
+		var answer *RelayError
+		if !errors.As(err, &answer) {
+			t.Fatalf("%T %v is no provider error", err, err)
+		}
+		if answer.StatusCode != http.StatusBadGateway || answer.RequestID != "req_1" || answer.Message != want {
+			t.Errorf("%q: %+v, want the message %q", body, answer, want)
+		}
+	}
+}
