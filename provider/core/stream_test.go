@@ -1084,33 +1084,25 @@ func (r *endlessReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-func (r *endlessReader) Close() error { return nil }
-
 func TestParseSSEStreamRejectsOversizedEvent(t *testing.T) {
 	t.Parallel()
 
 	line := []byte("data: " + strings.Repeat("x", 64*1024) + "\n")
-	ch := ParseSSEStream(context.Background(), &endlessReader{line: line}, testLogger())
+	// Without a limit, the parser would get to the end and deliver the event.
+	body := io.NopCloser(io.LimitReader(&endlessReader{line: line}, 2*SSEMaxEventBytes))
+	ch := ParseSSEStream(context.Background(), body, testLogger())
 
-	deadline := time.After(10 * time.Second)
-	for {
-		select {
-		case event, ok := <-ch:
-			if !ok {
-				t.Fatal("stream closed without reporting the oversized event")
-			}
-			if event.Event != "error" {
-				t.Fatalf("event = %+v, want only the size error", event)
-			}
-			if !strings.Contains(event.Data, "exceeds") {
-				t.Fatalf("error = %q, want size limit error", event.Data)
-			}
-			if _, ok := <-ch; ok {
-				t.Fatal("stream kept going after the size error")
-			}
-			return
-		case <-deadline:
-			t.Fatal("parser kept accumulating an unbounded event")
-		}
+	event, ok := <-ch
+	if !ok {
+		t.Fatal("stream closed without reporting the oversized event")
+	}
+	if event.Event != "error" {
+		t.Fatalf("event %q with %d bytes, want only the size error", event.Event, len(event.Data))
+	}
+	if !strings.Contains(event.Data, "exceeds") {
+		t.Fatalf("error = %q, want size limit error", event.Data)
+	}
+	if _, ok := <-ch; ok {
+		t.Fatal("stream kept going after the size error")
 	}
 }
