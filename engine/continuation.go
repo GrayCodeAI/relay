@@ -39,6 +39,7 @@ func streamWithContinuation(ctx context.Context, provider core.Provider, message
 		for attempt := 0; ; attempt++ {
 			var segment strings.Builder
 			hadToolCall := false
+			output := 0
 			var terminal core.RelayStreamEvent
 		segmentLoop:
 			for event := range current.Events {
@@ -49,7 +50,7 @@ func streamWithContinuation(ctx context.Context, provider core.Provider, message
 					hadToolCall = true
 				case "usage":
 					if event.Usage != nil {
-						totalOutput += event.Usage.CompletionTokens
+						output += event.Usage.CompletionTokens
 					}
 				case "done":
 					terminal = event
@@ -71,6 +72,9 @@ func streamWithContinuation(ctx context.Context, provider core.Provider, message
 				return
 			}
 
+			// An exchange that was cut off used its whole limit, whether or not
+			// the provider reported it.
+			totalOutput += max(output, opts.MaxTokens)
 			// Without text there is nothing to continue: the limit went into
 			// thinking, and providers refuse an empty assistant message.
 			needsContinuation := (terminal.StopReason == "max_tokens" || terminal.StopReason == "length") &&

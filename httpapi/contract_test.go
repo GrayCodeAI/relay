@@ -578,3 +578,37 @@ func TestThoughtSignaturesSurviveTheGateway(t *testing.T) {
 		t.Errorf("the stream lost the signature: %s", stream.Body)
 	}
 }
+
+// max_tokens limits the whole answer. The engine continues a cut-off answer on
+// its own, which must not happen behind a client that asked for a limit.
+func TestStreamKeepsToTheRequestedLimit(t *testing.T) {
+	for name, usage := range map[string]string{
+		"with usage":    `,"usage":{"prompt_tokens":3,"completion_tokens":5,"total_tokens":8}`,
+		"without usage": ``,
+	} {
+		t.Run(name, func(t *testing.T) {
+			requests := 0
+			gateway := upstream(t, func(w http.ResponseWriter, _ *http.Request) {
+				requests++
+				_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"content":"part"},"finish_reason":"length"}]`+usage+"}\n\ndata: [DONE]\n\n")
+			})
+			for _, limit := range []string{"max_tokens", "max_completion_tokens"} {
+				requests = 0
+				rec := post(t, gateway, "/v1/chat/completions", `{"model":"fake-model","stream":true,"`+limit+`":5,"messages":[{"role":"user","content":"hi"}]}`)
+				chunks, done := chunksOf(t, readSSE(t, rec.Body))
+				text, finish := "", ""
+				for _, chunk := range chunks {
+					for _, choice := range chunk.Choices {
+						text += choice.Delta.Content
+						if choice.FinishReason != nil {
+							finish = *choice.FinishReason
+						}
+					}
+				}
+				if requests != 1 || text != "part" || finish != "length" || !done {
+					t.Errorf("%s: %d requests, text %q, finish reason %q, done %v; want one request, cut off", limit, requests, text, finish, done)
+				}
+			}
+		})
+	}
+}

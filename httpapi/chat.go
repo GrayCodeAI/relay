@@ -138,6 +138,8 @@ func toGenerateRequest(req chatRequest) (engine.GenerateRequest, error) {
 	} else if req.MaxTokens != nil {
 		gr.Limits.MaxOutputTokens = *req.MaxTokens
 	}
+	// It limits the whole answer, so the engine must not continue a cut-off one.
+	gr.Limits.MaxTotalOutputTokens = gr.Limits.MaxOutputTokens
 	var err error
 	if gr.Options.ToolChoice, err = parseToolChoice(req.ToolChoice, req.ParallelToolCalls); err != nil {
 		return engine.GenerateRequest{}, err
