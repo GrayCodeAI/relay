@@ -288,12 +288,18 @@ func normalizeEvent(event core.RelayStreamEvent, route Route) (Event, error) {
 }
 
 // streamEventError converts a fatal provider stream event into the engine's
-// typed error. It prefers the event's ErrorInfo over its message text so hosts
-// can tell an authentication failure from a rate limit or an outage.
-func streamEventError(event core.RelayStreamEvent, route Route) *Error {
+// typed error. It prefers the event's cause and ErrorInfo over its message text
+// so hosts can tell an authentication failure from a rate limit or an outage.
+func streamEventError(event core.RelayStreamEvent, route Route) error {
+	// forward checked the caller's context, so a timeout or a cancellation here
+	// is the provider's.
+	theirs := errors.Is(event.Cause, context.Canceled) || errors.Is(event.Cause, context.DeadlineExceeded)
+	if event.Cause != nil && !theirs {
+		return classify("stream", route, event.Cause)
+	}
 	err := &Error{
 		Code: ErrorProviderUnavailable, Operation: "stream", Provider: route.Provider, Model: route.Model,
-		Message: event.Error,
+		Message: event.Error, Retryable: theirs, Cause: event.Cause,
 	}
 	info := event.ErrorInfo
 	if info == nil {
@@ -310,8 +316,6 @@ func streamEventError(event core.RelayStreamEvent, route Route) *Error {
 	case llm.ErrKindInvalidRequest, llm.ErrKindContentFiltered:
 		err.Code = ErrorInvalidRequest
 	case llm.ErrKindCanceled, llm.ErrKindTimeout:
-		// Not the caller's cancellation (forward checked its context): an
-		// upstream timeout or cancel, worth retrying.
 		err.Retryable = true
 	}
 	return err

@@ -128,7 +128,7 @@ func StreamChatWithContinuation(ctx context.Context, p core.Provider, messages [
 		for attempt := 0; attempt <= cfg.MaxContinuations; attempt++ {
 			stream, err := p.StreamChat(cancelCtx, msgs, opts)
 			if err != nil {
-				core.Emit(cancelCtx, outCh, core.RelayStreamEvent{Type: "error", Error: err.Error()})
+				core.Emit(cancelCtx, outCh, core.RelayStreamEvent{Type: "error", Error: err.Error(), Cause: err})
 				return
 			}
 			stream = core.CoordinateStreamResult(cancelCtx, stream)

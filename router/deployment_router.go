@@ -777,7 +777,9 @@ func routerErrorEvent(err error, route *llm.ResolvedRoute) core.RelayStreamEvent
 		event.Error = err.Error()
 	}
 	var streamErr *deploymentStreamError
-	if errors.As(err, &streamErr) && streamErr.info != nil {
+	if !errors.As(err, &streamErr) {
+		event.Cause = err
+	} else if streamErr.info != nil {
 		info := *streamErr.info
 		event.ErrorInfo = &info
 	}

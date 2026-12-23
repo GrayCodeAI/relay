@@ -277,8 +277,11 @@ type RelayStreamEvent struct {
 	ProviderBlock *ProviderBlock   `json:"provider_block,omitempty"`
 	RequestID     string           `json:"request_id,omitempty"`
 	ErrorInfo     *StreamErrorInfo `json:"error_info,omitempty"`
-	Usage         *RelayUsage      `json:"usage,omitempty"`
-	StopReason    string           `json:"stop_reason,omitempty"`
+	// Cause is the typed error behind an "error" event, if there is one. With
+	// it a refused stream gets the same class as any other refused request.
+	Cause      error       `json:"-"`
+	Usage      *RelayUsage `json:"usage,omitempty"`
+	StopReason string      `json:"stop_reason,omitempty"`
 	// TTFT and TTFTms both carry time-to-first-token in milliseconds but ride
 	// different events: the dedicated "ttft" event populates TTFT, while the
 	// terminal "done" event populates TTFTms. The engine normalizes the two
