@@ -66,6 +66,27 @@ func TestEveryCommandNamesTheFixWithoutAModelList(t *testing.T) {
 	}
 }
 
+// A list that is there but unusable is a different problem from none.
+func TestAnUnusableModelListIsExplained(t *testing.T) {
+	dir := stateDir(t)
+	list := filepath.Join(dir, "broken.json")
+	for text, want := range map[string]string{
+		`{"schema_version":"model-catalog/v1","offerings":[{"id":"openrouter:gpt-4o"}]}`: `offering "openrouter:gpt-4o" must be deployment_id:native_model_id`,
+		`{"schema_version":`: "unexpected EOF",
+	} {
+		if err := os.WriteFile(list, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		code, _, stderr := cli(t, "", "models", "-state-dir", dir, "-catalog", list)
+		if code != 1 || !strings.Contains(stderr, list+" is invalid") || !strings.Contains(stderr, want) || !strings.Contains(stderr, "relay refresh") {
+			t.Errorf("models: exit %d, %s", code, stderr)
+		}
+		if _, stdout, _ := cli(t, "", "doctor", "-state-dir", dir, "-catalog", list); !strings.Contains(stdout, want) {
+			t.Errorf("doctor: %s", stdout)
+		}
+	}
+}
+
 func TestWrongArgumentsAreUsageErrors(t *testing.T) {
 	for _, args := range [][]string{{"use", "openai"}, {"login"}, {"doctor", "extra"}, {"models", "-no-such-flag"}} {
 		if code, _, stderr := cli(t, "", args...); code != 2 || stderr == "" {

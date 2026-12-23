@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -381,7 +382,7 @@ func (e *Engine) PreflightWithOptions(ctx context.Context, opts PreflightOptions
 	} else {
 		health := e.CatalogHealth(ctx)
 		if health.Error != "" || health.Models == 0 {
-			checks = append(checks, PreflightCheck{Name: "catalog", Status: CheckFail, Detail: fmt.Sprintf("catalog unavailable at %s", health.Path)})
+			checks = append(checks, PreflightCheck{Name: "catalog", Status: CheckFail, Detail: cmp.Or(health.Error, "catalog unavailable at "+health.Path)})
 		} else {
 			var err error
 			compiled, err = e.loadCatalog(ctx, true)

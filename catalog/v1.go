@@ -3,8 +3,10 @@ package catalog
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -654,11 +656,12 @@ func LoadCatalog(ctx context.Context, opts LoadCatalogOptions) (*CompiledCatalog
 		}
 		return CompileCatalog(remote)
 	}
-	if compiled, ok := LoadValidCatalogCache(opts.CachePath); ok {
+	compiled, unusable := readCatalogCache(opts.CachePath)
+	if unusable == nil {
 		return compiled, nil
 	}
 	if opts.RequireCache {
-		return nil, fmt.Errorf("%w (%s missing or invalid; refresh the model list: relay refresh, or reflect models refresh in Reflect)", ErrCatalogCacheRequired, opts.CachePath)
+		return nil, fmt.Errorf("%w (%w; refresh the model list: relay refresh, or reflect models refresh in Reflect)", ErrCatalogCacheRequired, unusable)
 	}
 	bootstrap := BootstrapCatalog()
 	compiled, err := CompileCatalog(&bootstrap)
@@ -676,22 +679,31 @@ func LoadValidCatalogCache(cachePath string) (*CompiledCatalog, bool) {
 	if cachePath == "" {
 		return nil, false
 	}
+	compiled, err := readCatalogCache(cachePath)
+	return compiled, err == nil
+}
+
+// readCatalogCache returns the saved model list, or why it cannot be used.
+func readCatalogCache(cachePath string) (*CompiledCatalog, error) {
 	data, err := os.ReadFile(cachePath) // #nosec G304 -- cachePath is an operator-supplied local cache file path, not untrusted input
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%s is missing: %w", cachePath, fs.ErrNotExist)
+	}
 	if err != nil {
-		return nil, false
+		return nil, err
 	}
 	c, err := ParseCatalog(data)
 	if err != nil {
-		return nil, false
+		return nil, fmt.Errorf("%s is invalid: %w", cachePath, err)
 	}
 	if IsBootstrapCatalog(c) || len(c.Models) == 0 {
-		return nil, false
+		return nil, fmt.Errorf("%s lists no models", cachePath)
 	}
 	compiled, err := CompileCatalog(c)
 	if err != nil {
-		return nil, false
+		return nil, fmt.Errorf("%s is invalid: %w", cachePath, err)
 	}
-	return compiled, true
+	return compiled, nil
 }
 
 // --- Remote catalog ---

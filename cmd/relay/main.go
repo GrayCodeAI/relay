@@ -11,6 +11,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -159,7 +160,7 @@ func serve(ctx context.Context, args []string, envKey string, stderr io.Writer) 
 	}
 	logger.Printf("listening on %s (%s)", listener.Addr(), auth)
 	if health := eng.CatalogHealth(ctx); health.Models == 0 {
-		logger.Print("no model list yet, so requests will fail; run: relay refresh, then relay doctor")
+		logger.Printf("%s, so requests will fail; run: relay refresh, then relay doctor", cmp.Or(health.Error, "no model list yet"))
 	}
 
 	failed := make(chan error, 1)

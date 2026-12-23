@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"strings"
 	"text/tabwriter"
@@ -120,7 +121,7 @@ func (c command) execute(ctx context.Context, name string, args []string, stdin 
 	switch {
 	case err == nil:
 		return 0
-	case engine.IsCatalogCacheRequired(err):
+	case engine.IsCatalogCacheRequired(err) && errors.Is(err, fs.ErrNotExist):
 		_, _ = fmt.Fprintln(stderr, "relay: there is no model list yet; run: relay refresh")
 	case !errors.Is(err, errReported):
 		_, _ = fmt.Fprintf(stderr, "relay: %v\n", err)
