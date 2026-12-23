@@ -121,7 +121,6 @@ func New(opts Options) (*Engine, error) {
 		customGateways: customGateways,
 		breakers:       router.NewCircuitBreakers(router.DefaultCircuitBreakerConfig()),
 		rateLimiters:   map[string]*resilience.AdaptiveRateLimitProvider{},
-		cacheTelemetry: provobs.NewCacheHitTelemetry(),
 		adaptiveScorer: newAdaptiveScorerForEngine(opts.AdaptiveRouting),
 	}
 	if opts.EnableRateLimiting {
@@ -132,6 +131,7 @@ func New(opts Options) (*Engine, error) {
 		cacheConfig.Enabled = true
 		engine.responseCache = providercache.NewCachedProvider(nil, cacheConfig)
 	}
+	engine.cacheTelemetry = provobs.NewCacheHitTelemetry(provobs.CacheTelemetryConfig{InputPrice: engine.inputTokenPrice})
 	engine.resolveTransport = engine.defaultTransport
 	return engine, nil
 }

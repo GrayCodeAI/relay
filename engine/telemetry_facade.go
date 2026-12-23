@@ -135,6 +135,7 @@ func (t *CacheHitTelemetry) Reset() {
 
 // CacheTelemetry returns live prompt-cache hit-rate, TTFT, and estimated savings
 // telemetry collected across all Generate and Stream calls made through this Engine.
+// The savings leave out calls whose price the model list doesn't know.
 func (e *Engine) CacheTelemetry() CacheTelemetrySnapshot {
 	if e == nil || e.cacheTelemetry == nil {
 		return CacheTelemetrySnapshot{}

@@ -21,6 +21,26 @@ func offeringPrice(compiled *catalog.CompiledCatalog, offering catalog.ModelOffe
 	return offering.Pricing.PerMillion()
 }
 
+// inputTokenPrice returns the listed USD price of one input token at a
+// provider, or 0 when it is free or unknown.
+func (e *Engine) inputTokenPrice(providerID, modelID string) float64 {
+	compiled, err := e.loadCatalog(context.Background(), false)
+	spec, ok := registry.SpecByProviderID(providerID)
+	if err != nil || !ok {
+		return 0
+	}
+	if canonical, ok := compiled.CanonicalModelForAliasOrID(modelID); ok {
+		modelID = canonical
+	}
+	for _, offering := range compiled.OfferingsByDeployment[spec.DeploymentID] {
+		if offering.CanonicalModelID == modelID || offering.NativeModelID == modelID {
+			input, _, _ := offeringPrice(compiled, offering)
+			return input / 1_000_000
+		}
+	}
+	return 0
+}
+
 // entryPrice returns the rates of a listed model: its own when it carries
 // them, else those of the provider's catalog offering.
 func entryPrice(compiled *catalog.CompiledCatalog, providerID, canonicalID string, entry catalog.ModelCatalogEntry) (input, output float64, known bool) {

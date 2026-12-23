@@ -26,6 +26,9 @@ type CacheTelemetryConfig struct {
 	// OnSample is an optional callback invoked outside the internal lock after
 	// each recorded sample.
 	OnSample func(CacheSample)
+	// InputPrice returns the USD price of one input token, 0 when it is unknown
+	// or free. Default: PricePerToken, a guess from the model's name.
+	InputPrice func(provider, model string) float64
 }
 
 // CacheSample describes one completed request or stream turn's prompt-cache
@@ -158,6 +161,7 @@ type CacheHitTelemetry struct {
 	alpha       float64
 	windowSize  int
 	onSample    func(CacheSample)
+	inputPrice  func(provider, model string) float64
 	overall     cacheBucketState
 	byProvider  map[string]*cacheBucketState
 	byModel     map[string]*cacheBucketState
@@ -181,10 +185,15 @@ func NewCacheHitTelemetry(cfgs ...CacheTelemetryConfig) *CacheHitTelemetry {
 	if windowSize <= 0 {
 		windowSize = defaultCacheWindowSize
 	}
+	inputPrice := cfg.InputPrice
+	if inputPrice == nil {
+		inputPrice = func(_, model string) float64 { return PricePerToken(model, true) }
+	}
 	return &CacheHitTelemetry{
 		alpha:      alpha,
 		windowSize: windowSize,
 		onSample:   cfg.OnSample,
+		inputPrice: inputPrice,
 		byProvider: make(map[string]*cacheBucketState),
 		byModel:    make(map[string]*cacheBucketState),
 		window:     make([]CacheSample, windowSize),
@@ -207,7 +216,7 @@ func (t *CacheHitTelemetry) Record(sample CacheSample) {
 	}
 	if sample.CostSavedUSD <= 0 && sample.CacheReadTokens > 0 {
 		// Cached input tokens typically save ~90% of base input token cost.
-		sample.CostSavedUSD = float64(sample.CacheReadTokens) * 0.9 * PricePerToken(sample.Model, true)
+		sample.CostSavedUSD = float64(sample.CacheReadTokens) * 0.9 * t.inputPrice(sample.Provider, sample.Model)
 	}
 
 	t.mu.Lock()
