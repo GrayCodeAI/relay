@@ -590,7 +590,8 @@ func validateRequirementsFromCatalog(compiled *catalog.CompiledCatalog, modelID 
 	}
 	if req.Tools || req.Vision || req.StructuredJSON || req.Reasoning {
 		if !offeringSupports(compiled, canonical, req) {
-			return &Error{Code: ErrorCapabilityMismatch, Operation: "validate_capabilities", Model: canonical, Message: fmt.Sprintf("relay engine: model %q does not satisfy requested capabilities", canonical)}
+			lacks := unmetRequirements(req, func(one Requirements) bool { return offeringSupports(compiled, canonical, one) })
+			return &Error{Code: ErrorCapabilityMismatch, Operation: "validate_capabilities", Model: canonical, Message: fmt.Sprintf("relay engine: model %q does not satisfy requested capabilities: %s", canonical, lacks)}
 		}
 	}
 	return nil
@@ -607,6 +608,35 @@ func offeringSupports(compiled *catalog.CompiledCatalog, modelID string, req Req
 		}
 	}
 	return false
+}
+
+// unmetRequirements names the capabilities in r that supports refuses on their
+// own, or all of them if it only refuses them together.
+func unmetRequirements(r Requirements, supports func(Requirements) bool) string {
+	var asked, refused []string
+	for _, one := range []struct {
+		name string
+		asks bool
+		only Requirements
+	}{
+		{"streaming", r.Streaming, Requirements{Streaming: true}},
+		{"tools", r.Tools, Requirements{Tools: true}},
+		{"images", r.Vision, Requirements{Vision: true}},
+		{"structured output", r.StructuredJSON, Requirements{StructuredJSON: true}},
+		{"reasoning", r.Reasoning, Requirements{Reasoning: true}},
+	} {
+		if !one.asks {
+			continue
+		}
+		asked = append(asked, one.name)
+		if !supports(one.only) {
+			refused = append(refused, one.name)
+		}
+	}
+	if len(refused) == 0 {
+		refused = asked
+	}
+	return strings.Join(refused, ", ")
 }
 
 func capabilitiesSatisfy(caps catalog.CapabilitySet, req Requirements) bool {

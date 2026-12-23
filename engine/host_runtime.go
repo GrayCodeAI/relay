@@ -169,17 +169,19 @@ func validateCustomGatewayRequirements(gateway CustomGateway, modelID string, re
 	if capabilities == nil {
 		return nil
 	}
-	supported := (!req.Streaming || capabilities.Streaming) &&
-		(!req.Tools || capabilities.Tools) &&
-		(!req.Vision || capabilities.Vision) &&
-		(!req.StructuredJSON || capabilities.StructuredJSON) &&
-		(!req.Reasoning || capabilities.Reasoning)
-	if supported {
+	supports := func(req Requirements) bool {
+		return (!req.Streaming || capabilities.Streaming) &&
+			(!req.Tools || capabilities.Tools) &&
+			(!req.Vision || capabilities.Vision) &&
+			(!req.StructuredJSON || capabilities.StructuredJSON) &&
+			(!req.Reasoning || capabilities.Reasoning)
+	}
+	if supports(req) {
 		return nil
 	}
 	return &Error{
 		Code: ErrorCapabilityMismatch, Operation: "resolve", Provider: gateway.ID, Model: modelID,
-		Message: fmt.Sprintf("relay engine: custom gateway %q does not satisfy requested capabilities", gateway.ID),
+		Message: fmt.Sprintf("relay engine: custom gateway %q does not satisfy requested capabilities: %s", gateway.ID, unmetRequirements(req, supports)),
 	}
 }
 

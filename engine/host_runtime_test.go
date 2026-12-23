@@ -281,3 +281,30 @@ type engineRoundTripFunc func(*http.Request) (*http.Response, error)
 func (fn engineRoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return fn(req)
 }
+
+// Whoever reads the refusal has to know what to look for in another model.
+func TestARefusalNamesTheMissingCapabilities(t *testing.T) {
+	all := Requirements{Streaming: true, Tools: true, Vision: true, StructuredJSON: true, Reasoning: true}
+	for _, test := range []struct {
+		name     string
+		asks     Requirements
+		supports func(Requirements) bool
+		want     string
+	}{
+		{"one of them", all, func(r Requirements) bool { return !r.Tools }, "tools"},
+		{"several", all, func(r Requirements) bool { return !r.Tools && !r.Vision }, "tools, images"},
+		{"only what was asked for", Requirements{Vision: true}, func(Requirements) bool { return false }, "images"},
+		// No offering has both, but each has one.
+		{"only together", Requirements{Tools: true, Reasoning: true}, func(r Requirements) bool { return !r.Tools || !r.Reasoning }, "tools, reasoning"},
+	} {
+		if got := unmetRequirements(test.asks, test.supports); got != test.want {
+			t.Errorf("%s: %q, want %q", test.name, got, test.want)
+		}
+	}
+
+	gateway := CustomGateway{ID: "own-box", Capabilities: &CustomGatewayCapabilities{Streaming: true}}
+	err := validateCustomGatewayRequirements(gateway, "own-model", Requirements{Streaming: true, Tools: true})
+	if err == nil || !strings.HasSuffix(err.Error(), "requested capabilities: tools") {
+		t.Errorf("a custom gateway: %v", err)
+	}
+}
