@@ -17,6 +17,9 @@ func EnsureCredentialRegistryInCatalog(c *Catalog) {
 	if c.Deployments == nil {
 		c.Deployments = map[string]Deployment{}
 	}
+	if c.Protocols == nil {
+		c.Protocols = map[string]Protocol{}
+	}
 	for _, spec := range registry.DefaultRegistry.All() {
 		pid := CanonicalProviderID(spec.ProviderID)
 		if c.Providers[pid].ID == "" {
@@ -30,6 +33,11 @@ func EnsureCredentialRegistryInCatalog(c *Catalog) {
 				APIProtocolID:       spec.ProtocolID,
 				AdapterConstructor:  spec.AdapterID,
 				NativeModelIDSource: NativeModelIDDiscovered,
+			}
+			// The list may be older than the first provider with this protocol,
+			// and is invalid with a reference to nothing.
+			if c.Protocols[spec.ProtocolID].ID == "" {
+				c.Protocols[spec.ProtocolID] = Protocol{ID: spec.ProtocolID, Name: spec.ProtocolID}
 			}
 		}
 	}
