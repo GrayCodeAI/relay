@@ -721,3 +721,16 @@ func TestImagePathsAreNotReadFromTheServer(t *testing.T) {
 		}
 	}
 }
+
+// OpenAI clients retry HTTP 500. A mistyped model name is not worth that.
+func TestUnknownModelIsReportedAsSuch(t *testing.T) {
+	gateway := builtInUpstream(t, "openai", "OPENAI_API_KEY", "openai/gpt-4o", func(http.ResponseWriter, *http.Request) {
+		t.Error("the provider was asked for a model that is not in the catalog")
+	})
+	for _, stream := range []string{"false", "true"} {
+		rec := post(t, gateway, "/v1/chat/completions", `{"model":"gpt-4oo","stream":`+stream+`,"messages":[{"role":"user","content":"hi"}]}`)
+		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"code":"model_not_found"`) || !strings.Contains(rec.Body.String(), "gpt-4oo") {
+			t.Errorf("stream %s: %d %s, want 404 model_not_found", stream, rec.Code, rec.Body)
+		}
+	}
+}

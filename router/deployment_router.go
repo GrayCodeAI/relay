@@ -453,7 +453,10 @@ func (r *DeploymentRouter) resolveTarget(requested string) (deploymentTarget, er
 	if strings.Contains(requested, "/") {
 		return deploymentTarget{canonicalModelID: requested, nativeHint: requested}, nil
 	}
-	return deploymentTarget{}, fmt.Errorf("deployment router: model %q is not in catalog", requested)
+	return deploymentTarget{}, &core.CodedError{Snapshot: core.FailureSnapshot{
+		Code:    core.FailureCodeUnknownModel,
+		Message: fmt.Sprintf("deployment router: model %q is not in catalog", requested),
+	}}
 }
 
 func (r *DeploymentRouter) resolveViaConfiguredDeployments(requested string) (deploymentTarget, bool) {
