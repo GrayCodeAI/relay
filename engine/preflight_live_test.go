@@ -106,18 +106,21 @@ func TestCustomGatewayPreflightChecksDeclaredToolCapability(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := eng.SetSelection(ctx, "private", "private/model"); err != nil {
-				t.Fatal(err)
-			}
-			report := eng.PreflightWithOptions(ctx, PreflightOptions{RequireTools: true})
-			if report.Ready != test.ready {
-				t.Fatalf("ready = %v, want %v: %+v", report.Ready, test.ready, report)
-			}
 			status := CheckFail
 			if test.ready {
 				status = CheckOK
 			}
-			assertPreflightCheck(t, report, "model_tools", status, test.detail)
+			// The default model of the gateway counts even before it is saved.
+			for range 2 {
+				report := eng.PreflightWithOptions(ctx, PreflightOptions{RequireTools: true})
+				if report.Ready != test.ready {
+					t.Fatalf("ready = %v, want %v: %+v", report.Ready, test.ready, report)
+				}
+				assertPreflightCheck(t, report, "model_tools", status, test.detail)
+				if err := eng.SetSelection(ctx, "private", "private/model"); err != nil {
+					t.Fatal(err)
+				}
+			}
 		})
 	}
 }

@@ -374,6 +374,14 @@ func (e *Engine) PreflightWithOptions(ctx context.Context, opts PreflightOptions
 	}
 	providerID := NormalizeProviderID(config.ActiveProvider(cfg))
 	activeModel := strings.TrimSpace(config.ActiveModel(cfg))
+	if providerID == "" && activeModel == "" {
+		// A model that Relay picks isn't the user's choice. That of a custom
+		// gateway is: it is part of the gateway's configuration.
+		selection := e.EffectiveSelection(ctx, SelectionOptions{})
+		if _, custom := e.customGateway(selection.Provider); custom {
+			providerID, activeModel = selection.Provider, selection.Model
+		}
+	}
 	customGateway, custom := e.customGateway(providerID)
 
 	var compiled *catalog.CompiledCatalog
