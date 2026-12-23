@@ -158,6 +158,7 @@ func refreshProvider(ctx context.Context, providerID string, opts ProviderRefres
 		})
 	}
 
+	keepModelIDs(&cat, base)
 	// Replace the selected deployment's topology as well as its offerings so a
 	// stale cache cannot retain an older adapter or protocol definition.
 	delete(base.Deployments, depID)

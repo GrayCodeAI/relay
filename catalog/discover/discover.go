@@ -3,6 +3,7 @@ package discover
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -69,6 +70,10 @@ func run(ctx context.Context, opts Options) (*catalog.RefreshResult, error) {
 		opts.CachePath = catalog.DefaultCachePath()
 	}
 
+	var saved *catalog.Catalog // the list as the last refresh left it
+	if compiled, ok := catalog.LoadValidCatalogCache(opts.CachePath); ok {
+		saved = compiled.Catalog
+	}
 	var base *catalog.Catalog
 	source := "embedded"
 	refreshed := false
@@ -82,8 +87,8 @@ func run(ctx context.Context, opts Options) (*catalog.RefreshResult, error) {
 		remote, err := catalog.FetchRemoteCatalog(ctx, loadOpts)
 		if err != nil {
 			remoteError = err.Error()
-			if compiled, ok := catalog.LoadValidCatalogCache(opts.CachePath); ok && compiled.Catalog != nil {
-				base = compiled.Catalog
+			if saved != nil {
+				base = saved
 				source = "cache-fallback"
 			} else {
 				bootstrap := catalog.BootstrapCatalog()
@@ -123,9 +128,11 @@ func run(ctx context.Context, opts Options) (*catalog.RefreshResult, error) {
 	if len(env) > 0 {
 		v1Catalog, enrichment := catalog.FetchLiveProviderCatalogWithContext(ctx, env)
 		liveProviders = enrichment
-		if remoteRefreshed {
-			keepUnansweredModels(base, opts.CachePath, env, liveDeploymentIDs(v1Catalog))
+		if saved != nil && remoteRefreshed {
+			keepUnansweredModels(base, saved, env, liveDeploymentIDs(v1Catalog))
+			keepModelIDs(&v1Catalog, saved)
 		}
+		keepModelIDs(&v1Catalog, base)
 		if liveEnrichmentSucceeded(enrichment) {
 			base = MergeCatalogWithPolicy(base, &v1Catalog, MergePolicy{
 				PreferLive:                 true,
@@ -172,18 +179,13 @@ func run(ctx context.Context, opts Options) (*catalog.RefreshResult, error) {
 
 // keepUnansweredModels adds to a new published list the saved models of every
 // provider that has a key but did not answer now.
-func keepUnansweredModels(base *catalog.Catalog, cachePath string, env map[string]string, answered []string) {
-	cached, ok := catalog.LoadValidCatalogCache(cachePath)
-	if !ok {
-		return
-	}
+func keepUnansweredModels(base, saved *catalog.Catalog, env map[string]string, answered []string) {
 	unanswered := map[string]bool{}
 	for _, key := range registry.LiveFetcherKeys() {
 		if spec, ok := registry.SpecForLiveFetcher(key); ok && registry.CredentialPresent(spec, registry.ScopedProviderEnv(spec, env)) {
 			unanswered[spec.DeploymentID] = !slices.Contains(answered, spec.DeploymentID)
 		}
 	}
-	saved := cached.Catalog
 	kept := catalog.Catalog{
 		Providers: saved.Providers, Protocols: saved.Protocols, Deployments: saved.Deployments,
 		Models: map[string]catalog.Model{}, Aliases: map[string]string{},
@@ -199,7 +201,36 @@ func keepUnansweredModels(base *catalog.Catalog, cachePath string, env map[strin
 			kept.Aliases[alias] = id
 		}
 	}
+	keepModelIDs(&kept, base)
 	MergeCatalog(base, &kept)
+}
+
+// keepModelIDs calls the models in list as known does and turns their former
+// ids into aliases. A selection is saved by model id, but a provider's API does
+// not say which id the published list uses, and that list may rename a model.
+func keepModelIDs(list, known *catalog.Catalog) {
+	ids := make(map[string]string, len(known.Offerings))
+	for _, offering := range known.Offerings {
+		ids[offering.ID] = offering.CanonicalModelID
+	}
+	renamed := map[string]string{}
+	models := make(map[string]catalog.Model, len(list.Models))
+	for i, offering := range list.Offerings {
+		model := list.Models[offering.CanonicalModelID]
+		if id := ids[offering.ID]; id != "" && id != model.ID {
+			renamed[model.ID] = id
+			model.ID, model.ProviderID = id, known.Models[id].ProviderID
+			list.Offerings[i].CanonicalModelID = id
+		}
+		models[model.ID] = model
+	}
+	list.Models = models
+	for alias, id := range list.Aliases {
+		if now, ok := renamed[id]; ok {
+			list.Aliases[alias] = now
+		}
+	}
+	maps.Copy(list.Aliases, renamed)
 }
 
 func liveEnrichmentSucceeded(enrichment []catalog.LiveProviderEnrichment) bool {
