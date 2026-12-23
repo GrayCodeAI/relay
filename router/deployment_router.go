@@ -154,7 +154,7 @@ func (r *DeploymentRouter) Chat(ctx context.Context, messages []core.RelayMessag
 	var lastErr error
 	attemptsMade := 0
 	stages := r.routeFor(target.canonicalModelID)
-	failed := map[string]bool{}
+	failed, insisted := map[string]bool{}, map[string]bool{}
 	busy := "" // the first deployment that failed, but only for now
 	for stageIndex := 0; stageIndex < len(stages); stageIndex++ {
 		stage := stages[stageIndex]
@@ -177,7 +177,7 @@ func (r *DeploymentRouter) Chat(ctx context.Context, messages []core.RelayMessag
 				lastErr = fmt.Errorf("stage %d has no available deployments", stageIndex)
 				break
 			}
-			attemptCtx, err := r.attemptContext(ctx, target, opts, choice.DeploymentID, choices, stages[stageIndex+1:], failed, attempt, attempts)
+			attemptCtx, err := r.attemptContext(ctx, target, opts, choice.DeploymentID, choices, stages[stageIndex+1:], failed, insisted, attempt, attempts)
 			if err != nil {
 				r.getCircuitBreaker(choice.DeploymentID).Release()
 				return nil, err
@@ -231,9 +231,10 @@ const (
 
 // attemptContext prepares one attempt on deploymentID. While a later attempt
 // could go to a deployment that has not failed yet, the client of this one does
-// not retry by itself: the stage's Retries alone say how often it is tried. A
+// not retry by itself: the stage's Retries alone say how often it is tried.
+// Otherwise it does so once per request, which insisted keeps track of. A
 // deployment that just failed gets a moment before it is tried again.
-func (r *DeploymentRouter) attemptContext(ctx context.Context, target deploymentTarget, opts core.ChatOptions, deploymentID string, choices []DeploymentChoice, later []RoutingStage, failed map[string]bool, attempt, attempts int) (context.Context, error) {
+func (r *DeploymentRouter) attemptContext(ctx context.Context, target deploymentTarget, opts core.ChatOptions, deploymentID string, choices []DeploymentChoice, later []RoutingStage, failed, insisted map[string]bool, attempt, attempts int) (context.Context, error) {
 	untried := func(choices []DeploymentChoice) bool {
 		return slices.ContainsFunc(choices, func(c DeploymentChoice) bool {
 			return c.DeploymentID != deploymentID && !failed[c.DeploymentID]
@@ -242,7 +243,8 @@ func (r *DeploymentRouter) attemptContext(ctx context.Context, target deployment
 	another := attempt+1 < attempts && untried(choices) || slices.ContainsFunc(later, func(stage RoutingStage) bool {
 		return untried(r.eligibleChoices(target, stage, opts))
 	})
-	if !another {
+	if !another && !insisted[deploymentID] {
+		insisted[deploymentID] = true
 		return ctx, nil
 	}
 	if failed[deploymentID] {
@@ -284,7 +286,7 @@ func (r *DeploymentRouter) StreamChat(ctx context.Context, messages []core.Relay
 		var lastRoute *llm.ResolvedRoute
 		attemptsMade := 0
 		stages := r.routeFor(target.canonicalModelID)
-		failed := map[string]bool{}
+		failed, insisted := map[string]bool{}, map[string]bool{}
 		busy := "" // the first deployment that failed, but only for now
 		for stageIndex := 0; stageIndex < len(stages); stageIndex++ {
 			stage := stages[stageIndex]
@@ -307,7 +309,7 @@ func (r *DeploymentRouter) StreamChat(ctx context.Context, messages []core.Relay
 					lastErr = fmt.Errorf("stage %d has no available deployments", stageIndex)
 					break
 				}
-				attemptCtx, err := r.attemptContext(streamCtx, target, opts, choice.DeploymentID, choices, stages[stageIndex+1:], failed, attempt, attempts)
+				attemptCtx, err := r.attemptContext(streamCtx, target, opts, choice.DeploymentID, choices, stages[stageIndex+1:], failed, insisted, attempt, attempts)
 				if err != nil {
 					r.getCircuitBreaker(choice.DeploymentID).Release()
 					return

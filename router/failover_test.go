@@ -166,6 +166,20 @@ func TestTheOnlyDeploymentKeepsTheClientsRetries(t *testing.T) {
 	})
 }
 
+// A provider that is down was called eight times, and its user waited for all of
+// them: the client's retries ran again for the stage's second attempt.
+func TestTheClientsRetriesRunOncePerRequest(t *testing.T) {
+	bothWays(t, func(t *testing.T, ask func(context.Context, *DeploymentRouter) error) {
+		direct := &scripted{errs: []error{status(503), status(503), status(503)}}
+		if err := ask(t.Context(), newFailover(t, nil, direct, nil)); err == nil {
+			t.Fatal("no error from a provider that always fails")
+		}
+		if !slices.Equal(direct.retries, []bool{true, false}) {
+			t.Fatalf("client retries: %v, want a last call without after one with", direct.retries)
+		}
+	})
+}
+
 // The last attempt can't hand over to the deployments its stage has left, so
 // the client's retries are all that keeps a brief outage from ending the request.
 func TestTheLastAttemptKeepsTheClientsRetries(t *testing.T) {
