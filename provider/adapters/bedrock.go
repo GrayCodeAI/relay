@@ -165,6 +165,11 @@ func (c *BedrockClient) StreamChat(ctx context.Context, messages []core.RelayMes
 		return nil, core.FormatAPIError("bedrock stream", "stream", resp.StatusCode, resp.Header.Get("X-Amzn-Requestid"), detail, readErr)
 	}
 
+	if err := core.CheckStream("bedrock stream", resp.Header.Get("X-Amzn-Requestid"), resp); err != nil {
+		cancel()
+		return nil, err
+	}
+
 	boundBody, cleanup := core.BindStreamBody(streamCtx, resp.Body, cancel)
 	resp.Body = boundBody
 	ch := make(chan core.RelayStreamEvent, 64)

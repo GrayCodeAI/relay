@@ -163,6 +163,11 @@ func (c *GeminiClient) StreamChat(ctx context.Context, messages []core.RelayMess
 		return nil, core.FormatAPIError("gemini", "stream", resp.StatusCode, requestID, detail, readErr)
 	}
 
+	if err := core.CheckStream("gemini", requestID, resp); err != nil {
+		cancel()
+		return nil, err
+	}
+
 	streamBody, cleanup := core.BindStreamBody(streamCtx, resp.Body, cancel)
 	var events <-chan core.RelayStreamEvent
 	if geminiSharedParserEnabled() {

@@ -269,6 +269,11 @@ func (c *ConcentrateResponsesClient) StreamChat(ctx context.Context, messages []
 		return nil, core.FormatAPIError("concentrate", "stream", resp.StatusCode, requestID, detail, readErr)
 	}
 
+	if err := core.CheckStream("concentrate", requestID, resp); err != nil {
+		cancel()
+		return nil, err
+	}
+
 	streamBody, cleanup := core.BindStreamBody(streamCtx, resp.Body, cancel)
 	resp.Body = streamBody
 	result := c.handleStream(streamCtx, cleanup, resp, requestID)

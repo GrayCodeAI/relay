@@ -655,6 +655,11 @@ func (c *AnthropicClient) StreamChat(ctx context.Context, messages []core.RelayM
 		return nil, core.FormatAPIError("anthropic", "stream", resp.StatusCode, requestID, detail, readErr)
 	}
 
+	if err := core.CheckStream("anthropic", requestID, resp); err != nil {
+		cancel()
+		return nil, err
+	}
+
 	streamBody, cleanup := core.BindStreamBody(streamCtx, resp.Body, cancel)
 	sseEvents := core.ParseSSEStream(streamCtx, streamBody, c.logger)
 	events := core.ProcessAnthropicStream(streamCtx, sseEvents, c.logger)

@@ -156,6 +156,11 @@ func (c *AzureClient) StreamChat(ctx context.Context, messages []core.RelayMessa
 		return nil, core.FormatAPIError("azure", "stream", resp.StatusCode, requestID, detail, readErr)
 	}
 
+	if err := core.CheckStream("azure", requestID, resp); err != nil {
+		cancel()
+		return nil, err
+	}
+
 	streamBody, cleanup := core.BindStreamBody(streamCtx, resp.Body, cancel)
 	sseEvents := core.ParseSSEStream(streamCtx, streamBody, c.logger)
 	events := core.ProcessOpenAIStream(streamCtx, sseEvents, c.logger)

@@ -144,6 +144,11 @@ func (c *VertexClient) StreamChat(ctx context.Context, messages []core.RelayMess
 	}
 
 	requestID := resp.Header.Get("X-Goog-Request-Id")
+	if err := core.CheckStream("vertex", requestID, resp); err != nil {
+		cancel()
+		return nil, err
+	}
+
 	streamBody, cleanup := core.BindStreamBody(streamCtx, resp.Body, cancel)
 	sseEvents := core.ParseSSEStream(streamCtx, streamBody, c.logger)
 	events := core.ProcessAnthropicStream(streamCtx, sseEvents, c.logger)
