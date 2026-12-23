@@ -180,6 +180,7 @@ type toolCallDelta struct {
 		Name      string `json:"name,omitempty"`
 		Arguments string `json:"arguments"`
 	} `json:"function"`
+	ExtraContent json.RawMessage `json:"extra_content,omitempty"`
 }
 
 func newToolCallDelta(index int, arguments string) toolCallDelta {
@@ -215,6 +216,7 @@ func (t *toolCallTracker) open(call *engine.ToolCall, arguments string) (*tracke
 	t.byID[id] = tracked
 	d := newToolCallDelta(tracked.index, arguments)
 	d.ID, d.Type, d.Function.Name = id, "function", call.Name
+	d.ExtraContent = call.ProviderMetadata[extraContent]
 	return tracked, d
 }
 

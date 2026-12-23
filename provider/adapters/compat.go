@@ -20,6 +20,10 @@ type OpenAICompatConfig struct {
 	// otherwise the API returns HTTP 400. When no tool call happened the field is
 	// ignored by the provider, so forwarding is always safe for compliant providers.
 	RequiresReasoningPassback bool `json:"requires_reasoning_passback,omitempty"`
+	// RequiresExtraContentPassback makes buildRequestBase return the
+	// extra_content that came with a tool call. Gemini 3 answers HTTP 400 when
+	// the thought signature in it is missing; other providers reject the member.
+	RequiresExtraContentPassback bool `json:"requires_extra_content_passback,omitempty"`
 	// SupportsCacheRole enables Kimi/Moonshot context-cache injection: when
 	// core.ChatOptions.KimiContextCacheID is non-empty, buildRequestBase prepends a
 	// {"role":"cache","content":<id>} message per the MoonshotAI-Cookbook spec.
@@ -50,6 +54,7 @@ var (
 	}
 	GeminiCompat = OpenAICompatConfig{
 		MaxTokensField: "max_tokens", SupportsUsageInStreaming: true,
+		RequiresExtraContentPassback: true,
 	}
 	ZAICompat = OpenAICompatConfig{
 		ThinkingFormat: "zai", MaxTokensField: "max_tokens",

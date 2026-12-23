@@ -778,6 +778,7 @@ type openaiStreamChoice struct {
 				Name      string `json:"name,omitempty"`
 				Arguments string `json:"arguments,omitempty"`
 			} `json:"function"`
+			ExtraContent json.RawMessage `json:"extra_content,omitempty"`
 		} `json:"tool_calls,omitempty"`
 	} `json:"delta"`
 	FinishReason *string         `json:"finish_reason"`
@@ -913,6 +914,7 @@ func ProcessOpenAIStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEvent,
 			index    int
 			id, name string
 			argsBuf  strings.Builder
+			extra    json.RawMessage
 		}
 		var tools []*toolAccum
 		open := make(map[int]*toolAccum)
@@ -945,6 +947,7 @@ func ProcessOpenAIStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEvent,
 			sort.SliceStable(tools, func(i, j int) bool { return tools[i].index < tools[j].index })
 			for _, t := range tools {
 				call := NewToolCall(t.id, t.name, t.argsBuf.String())
+				KeepExtraContent(&call, t.extra)
 				Emit(ctx, ch, RelayStreamEvent{Type: "tool_call", ToolCall: &call})
 			}
 		}
@@ -1108,6 +1111,9 @@ func ProcessOpenAIStreamWithOpts(ctx context.Context, sseEvents <-chan SSEEvent,
 					if tc.Function.Arguments != "" {
 						t.argsBuf.WriteString(tc.Function.Arguments)
 					}
+					if len(tc.ExtraContent) > 0 {
+						t.extra = tc.ExtraContent
+					}
 				}
 
 				// Some compatible servers send "" instead of null until the end.
@@ -1145,6 +1151,17 @@ func NewToolCall(id, name, arguments string) ToolCall {
 		}
 	}
 	return ToolCall{ID: id, Name: name, Arguments: args}
+}
+
+// ExtraContentKey names the member in which Gemini's OpenAI-compatible endpoint
+// signs a tool call, on the wire and in ToolCall.ProviderMetadata.
+const ExtraContentKey = "extra_content"
+
+// KeepExtraContent stores what came with a call for its replay.
+func KeepExtraContent(call *ToolCall, extra json.RawMessage) {
+	if len(extra) > 0 && string(extra) != "null" {
+		call.ProviderMetadata = map[string]json.RawMessage{ExtraContentKey: extra}
+	}
 }
 
 // newToolCallID returns an id that is unique in the conversation.

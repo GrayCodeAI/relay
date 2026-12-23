@@ -64,7 +64,12 @@ type openAIToolCallIn struct {
 		Name      string          `json:"name"`
 		Arguments json.RawMessage `json:"arguments"`
 	} `json:"function"`
+	ExtraContent json.RawMessage `json:"extra_content"`
 }
+
+// extraContent is the member of a tool call that holds Gemini's signature. It
+// is no part of OpenAI's API. Gemini needs it back, so clients get it as well.
+const extraContent = "extra_content"
 
 type openAITool struct {
 	Type     string `json:"type"`
@@ -281,7 +286,11 @@ func toEngineMessage(m openAIMessage) (engine.Message, error) {
 		if err != nil {
 			return engine.Message{}, fmt.Errorf("arguments of tool call %q: %w", call.ID, err)
 		}
-		msg.ToolUse = append(msg.ToolUse, engine.ToolCall{ID: call.ID, Name: call.Function.Name, Arguments: args})
+		use := engine.ToolCall{ID: call.ID, Name: call.Function.Name, Arguments: args}
+		if !absent(call.ExtraContent) {
+			use.ProviderMetadata = map[string]json.RawMessage{extraContent: call.ExtraContent}
+		}
+		msg.ToolUse = append(msg.ToolUse, use)
 	}
 	return msg, nil
 }
@@ -409,6 +418,7 @@ type openAIToolCallOut struct {
 		Name      string `json:"name"`
 		Arguments string `json:"arguments"`
 	} `json:"function"`
+	ExtraContent json.RawMessage `json:"extra_content,omitempty"`
 }
 
 type usageObject struct {
@@ -461,7 +471,7 @@ func openAIResponseFrom(resp *engine.GenerateResponse, requestedModel string) ch
 		message.Content = &resp.Content
 	}
 	for _, call := range resp.ToolCalls {
-		out := openAIToolCallOut{ID: call.ID, Type: "function"}
+		out := openAIToolCallOut{ID: call.ID, Type: "function", ExtraContent: call.ProviderMetadata[extraContent]}
 		if out.ID == "" {
 			out.ID = randomID("call_")
 		}

@@ -157,13 +157,19 @@ type openaiResponse struct {
 }
 
 // openaiReply is a response as received, with the errors a provider may report
-// in it although it answered HTTP 200, and the reasoning it used.
+// in it although it answered HTTP 200, the reasoning it used and what came with
+// its tool calls.
 type openaiReply struct {
 	openaiResponse
 	reported struct {
 		Error   json.RawMessage `json:"error"`
 		Choices []struct {
-			Error json.RawMessage `json:"error"`
+			Error   json.RawMessage `json:"error"`
+			Message struct {
+				ToolCalls []struct {
+					ExtraContent json.RawMessage `json:"extra_content"`
+				} `json:"tool_calls"`
+			} `json:"message"`
 		} `json:"choices"`
 		Usage struct {
 			CompletionTokensDetails struct {
@@ -194,6 +200,17 @@ func (r openaiReply) failure(provider, requestID string) error {
 		return core.FormatAPIError(provider, "chat", http.StatusBadGateway, requestID, core.ProviderErrorDetail{Message: message}, nil)
 	}
 	return nil
+}
+
+// toolCalls returns the calls of the first choice.
+func (r openaiReply) toolCalls() []core.ToolCall {
+	var calls []core.ToolCall
+	for i, tc := range r.Choices[0].Message.ToolCalls {
+		call := core.NewToolCall(tc.ID, tc.Function.Name, tc.Function.Arguments)
+		core.KeepExtraContent(&call, r.reported.Choices[0].Message.ToolCalls[i].ExtraContent)
+		calls = append(calls, call)
+	}
+	return calls
 }
 
 func (r openaiReply) usage() *core.RelayUsage {
@@ -356,6 +373,9 @@ func buildRequestBase(messages []core.RelayMessage, opts core.ChatOptions, strea
 						"name":      tc.Name,
 						"arguments": string(args),
 					},
+				}
+				if extra := tc.ProviderMetadata[core.ExtraContentKey]; compat != nil && compat.RequiresExtraContentPassback && len(extra) > 0 {
+					toolCalls[i][core.ExtraContentKey] = extra
 				}
 			}
 			msg["tool_calls"] = toolCalls
@@ -611,9 +631,7 @@ func (c *OpenAIClient) Chat(ctx context.Context, messages []core.RelayMessage, o
 		result.Content = ch.Message.Content
 		result.Thinking = ch.Message.ReasoningContent
 		result.FinishReason = ch.FinishReason
-		for _, tc := range ch.Message.ToolCalls {
-			result.ToolCalls = append(result.ToolCalls, core.NewToolCall(tc.ID, tc.Function.Name, tc.Function.Arguments))
-		}
+		result.ToolCalls = or.toolCalls()
 	}
 	result.Usage = or.usage()
 

@@ -106,9 +106,7 @@ func (c *AzureClient) Chat(ctx context.Context, messages []core.RelayMessage, op
 		ch := or.Choices[0]
 		result.Content = ch.Message.Content
 		result.FinishReason = ch.FinishReason
-		for _, tc := range ch.Message.ToolCalls {
-			result.ToolCalls = append(result.ToolCalls, core.NewToolCall(tc.ID, tc.Function.Name, tc.Function.Arguments))
-		}
+		result.ToolCalls = or.toolCalls()
 	}
 	result.Usage = or.usage()
 

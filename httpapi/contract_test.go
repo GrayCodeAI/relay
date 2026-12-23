@@ -8,11 +8,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/GrayCodeAI/relay/catalog"
 	"github.com/GrayCodeAI/relay/credentials"
 	"github.com/GrayCodeAI/relay/engine"
 )
@@ -518,5 +520,61 @@ func TestToolResultsReachTheProviderOnce(t *testing.T) {
 	}
 	if want := []string{"tool c1 first result", "tool c2 second result"}; !slices.Equal(results, want) {
 		t.Fatalf("the provider got %q, want %q", results, want)
+	}
+}
+
+// Gemini 3 refuses a tool loop unless the signature it put on a call comes
+// back. A client that returns the message it received must be enough.
+func TestThoughtSignaturesSurviveTheGateway(t *testing.T) {
+	const signature = `{"google":{"thought_signature":"c2lnbmF0dXJl"}}`
+	var received []string
+	gemini := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		received = append(received, string(body))
+		call := `[{"index":0,"id":"call-1","type":"function","function":{"name":"list","arguments":"{}"},"extra_content":` + signature + `}]`
+		if strings.Contains(string(body), `"stream":true`) {
+			_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"tool_calls":`+call+`},"finish_reason":"tool_calls"}],"usage":{}}`+"\n\ndata: [DONE]\n\n")
+			return
+		}
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"tool_calls":`+call+`},"finish_reason":"tool_calls"}]}`)
+	}))
+	t.Cleanup(gemini.Close)
+	secrets := &credentials.MapStore{}
+	if err := secrets.Set(t.Context(), credentials.AccountForEnv("GEMINI_API_KEY"), "synthetic-gemini-key-1234567890"); err != nil {
+		t.Fatal(err)
+	}
+	eng, err := engine.New(engine.Options{StateDir: t.TempDir(), SecretStore: secrets})
+	if err != nil {
+		t.Fatal(err)
+	}
+	models := catalog.SeedCatalog()
+	if err := catalog.WriteCatalogCache(eng.StatePaths().Catalog, &models); err != nil {
+		t.Fatal(err)
+	}
+	state := `{"active_provider":"gemini","active_model":"google/gemini-2.0-flash","deployments":{"gemini-direct":{"base_url":"` + gemini.URL + `"}}}`
+	if err := os.WriteFile(eng.StatePaths().ProviderConfig, []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gateway := New(eng)
+
+	const question = `{"role":"user","content":"what is here?"}`
+	complete := post(t, gateway, "/v1/chat/completions", `{"model":"google/gemini-2.0-flash","messages":[`+question+`]}`)
+	var reply struct {
+		Choices []struct {
+			Message json.RawMessage `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(complete.Body.Bytes(), &reply); err != nil || len(reply.Choices) != 1 {
+		t.Fatalf("response = %d %s", complete.Code, complete.Body)
+	}
+	post(t, gateway, "/v1/chat/completions", `{"model":"google/gemini-2.0-flash","messages":[`+question+`,`+
+		string(reply.Choices[0].Message)+`,{"role":"tool","tool_call_id":"call-1","content":"README"}]}`)
+	if len(received) != 2 || !strings.Contains(received[1], `"extra_content":`+signature) {
+		t.Errorf("the signature did not come back: %q", received)
+	}
+
+	stream := post(t, gateway, "/v1/chat/completions", `{"model":"google/gemini-2.0-flash","stream":true,"messages":[`+question+`]}`)
+	if !strings.Contains(stream.Body.String(), `"extra_content":`+signature) {
+		t.Errorf("the stream lost the signature: %s", stream.Body)
 	}
 }

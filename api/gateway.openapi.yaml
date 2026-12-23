@@ -52,6 +52,10 @@ paths:
         `reasoning_effort`, `service_tier` and `user`, as far as the provider
         that serves the request supports them.
 
+        A tool call may come with an `extra_content` member, which holds
+        Gemini's thought signature. Send it back with the call: Gemini 3 refuses
+        the next request without it.
+
         `n` other than 1, `logprobs`, non-text `modalities`, `functions` and
         `function_call` are rejected with 400 `unsupported_parameter`. Other
         members are ignored.
