@@ -1,0 +1,154 @@
+openapi: "3.1.0"
+info:
+  title: Relay Gateway API
+  description: >-
+    The OpenAI-compatible HTTP API of `relay serve` and of any host embedding
+    `relay/httpapi`. The separate conversation API in `internal/api` is
+    described by openapi.yaml.
+  version: "1.2.0"
+  license:
+    name: MIT
+    url: https://github.com/GrayCodeAI/relay/blob/main/LICENSE
+
+servers:
+  - url: http://127.0.0.1:8787
+    description: Default address of `relay serve`
+
+security:
+  - BearerAuth: []
+  - ApiKeyAuth: []
+
+paths:
+  /healthz:
+    get:
+      summary: Liveness
+      security: []
+      responses:
+        "200": { description: The process is serving. }
+  /ready:
+    get:
+      summary: Readiness
+      security: []
+      responses:
+        "200": { description: The model catalog is loadable. }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/models:
+    get:
+      summary: List catalog models
+      parameters:
+        - { name: provider, in: query, required: false, schema: { type: string } }
+      responses:
+        "200": { description: An OpenAI model list. }
+        "401": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/chat/completions:
+    post:
+      summary: Create a chat completion
+      description: |
+        Honors `model`, `messages`, `stream`, `stream_options.include_usage`,
+        `temperature`, `top_p`, `top_k`, `max_completion_tokens` (or
+        `max_tokens`), `stop`, `presence_penalty`, `frequency_penalty`, `seed`,
+        `tools`, `tool_choice`, `parallel_tool_calls`, `response_format`,
+        `reasoning_effort`, `service_tier` and `user`, as far as the provider
+        that serves the request supports them.
+
+        `n` other than 1, `logprobs`, non-text `modalities`, `functions` and
+        `function_call` are rejected with 400 `unsupported_parameter`. Other
+        members are ignored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, messages]
+              properties:
+                model: { type: string }
+                messages: { type: array, minItems: 1, items: { type: object } }
+                stream: { type: boolean, default: false }
+      responses:
+        "200":
+          description: |
+            A chat completion, or with `stream: true` a `text/event-stream` of
+            chat completion chunks.
+
+            **A complete stream** ends with a chunk carrying `finish_reason`,
+            then, when `include_usage` was set and the provider reported usage,
+            a chunk with empty `choices` and the `usage`, then `data: [DONE]`.
+
+            **A failed stream** ends with `event: error` whose data is an
+            `Error`. It has no `finish_reason` and no `[DONE]`. A stream without
+            `[DONE]` is incomplete, whatever text it carried. A failure before
+            the first output uses an HTTP error status instead.
+
+            Each tool call has its own `index`; its `id` and name come with its
+            first delta, and `function.arguments` pieces are to be joined.
+
+            `usage` is absent when the provider reported none. It is never
+            reported as zero instead. `prompt_tokens` counts what the provider
+            calls input tokens; Anthropic models leave out cached ones.
+          headers:
+            X-Relay-Provider: { description: Provider that served the request., schema: { type: string } }
+            X-Relay-Model: { description: Model that served the request., schema: { type: string } }
+            X-Relay-Attempts: { description: Deployment attempts made, when known., schema: { type: integer } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+        "504": { $ref: "#/components/responses/Error" }
+  /v1/embeddings:
+    post:
+      summary: Create embeddings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, input]
+              properties:
+                model: { type: string }
+                input:
+                  oneOf:
+                    - { type: string }
+                    - { type: array, minItems: 1, items: { type: string } }
+                encoding_format: { type: string, enum: [float, base64], default: float }
+      responses:
+        "200": { description: An OpenAI embedding list. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+
+components:
+  securitySchemes:
+    BearerAuth: { type: http, scheme: bearer }
+    ApiKeyAuth: { type: apiKey, in: header, name: x-api-key }
+  responses:
+    Error:
+      description: The request failed.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [message, type]
+          properties:
+            message: { type: string }
+            type:
+              type: string
+              enum: [invalid_request_error, authentication_error, not_found, rate_limit_error, insufficient_quota, api_error]
+            code:
+              type: [string, "null"]
+              description: >-
+                For example context_length_exceeded, model_not_found,
+                rate_limit_exceeded, unsupported_parameter, or an engine error
+                code such as provider_unavailable.
+            param: { type: [string, "null"] }

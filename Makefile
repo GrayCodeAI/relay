@@ -67,6 +67,12 @@ test-grpc: ## Build and test the -tags grpc transport.
 	go build -tags grpc ./internal/grpc/
 	go test -tags grpc ./internal/grpc/ -count=1 -timeout=120s
 
+.PHONY: test-sdks
+test-sdks: ## Test the published Python and TypeScript SDKs, also against the gateway.
+	cd sdk/python && uv run --extra test pytest -q
+	cd sdk/typescript && node --test
+	RELAY_REQUIRE_SDK_TESTS=1 go test ./httpapi -run TestSDKsAgainstTheGateway -count=1
+
 # internal/sdk/go is a nested module; parent `go test ./...` never sees it.
 test-sdk-go: ## Test the nested Go SDK module.
 	cd internal/sdk/go && go test ./... -count=1 -timeout=120s

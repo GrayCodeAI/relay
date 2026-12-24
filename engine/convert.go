@@ -61,6 +61,7 @@ func toClientOptions(req GenerateRequest, route Route, stream bool) core.ChatOpt
 	opts.AudioConfig = advanced.AudioConfig
 	opts.Prediction = advanced.Prediction
 	opts.WebSearchOptions = advanced.WebSearchOptions
+	opts.ResponseFormat = advanced.ResponseFormat
 	if req.OutputSchema != "" {
 		opts.ResponseFormat = &core.ResponseFormat{Type: "json_schema", Schema: req.OutputSchema}
 		opts.OutputSchema = req.OutputSchema

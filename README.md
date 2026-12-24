@@ -128,6 +128,8 @@ and the [feature-oriented architecture](docs/architecture/FEATURE-MONOREPO.md).
 
 Automatically detects and routes to the right provider based on environment variables, config files, or explicit selection. With adaptive routing enabled (`engine.Options.AdaptiveRouting`), Relay scores live deployments using EWMA time-to-first-token (TTFT), error rates, prompt-cache hit ratios, and cost-per-1k-tokens while keeping all metrics available through `(*Engine).CacheTelemetry()` and `(*Engine).RouteTelemetry()`.
 
+A selected local provider (Ollama) or custom gateway is never swapped for another one: if it can't serve a request, the request fails. A cloud provider that isn't configured may be; `EffectiveSelection` then names it in `ReplacedProvider`.
+
 ### Model Resolution
 
 Maps abstract tiers (opus/sonnet/haiku) to concrete model IDs per provider. Ships with an embedded catalog of pricing, context windows, and capabilities.
@@ -167,11 +169,22 @@ GitHub OIDC keyless authentication for cloud deployments — mints a short-lived
 ### OpenAI-Compatible Proxy
 
 `relay serve` (or any host embedding `relay/httpapi`) serves
-`POST /v1/chat/completions` — including SSE streaming, tool calls, and
-`GET /v1/models` / `GET /healthz` / `GET /ready` — so existing OpenAI SDK
-clients and Python/TypeScript hosts (`sdk/python`, `sdk/typescript`) can talk
-to relay unchanged. Provider credentials stay in relay's secret store; the
-wire never carries keys.
+`POST /v1/chat/completions` (SSE streaming, tool calls, structured output),
+`POST /v1/embeddings`, `GET /v1/models`, `GET /healthz` and `GET /ready`, so
+OpenAI SDK clients and Python/TypeScript hosts (`sdk/python`,
+`sdk/typescript`) can talk to relay. Provider credentials stay in relay's
+secret store; the wire never carries them.
+
+```bash
+go install github.com/GrayCodeAI/relay/cmd/relay@latest
+relay serve                                   # http://127.0.0.1:8787
+RELAY_API_KEY=... relay serve -addr :8787     # reachable from other machines
+```
+
+Without an API key, `relay serve` accepts only a loopback address. A stream
+that fails ends with an `error` event and never with `[DONE]`, and parameters
+the gateway cannot honor are rejected. The contract is
+[`api/gateway.openapi.yaml`](api/gateway.openapi.yaml).
 
 ### Load-Balancing Strategies
 

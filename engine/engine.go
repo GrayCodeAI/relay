@@ -320,6 +320,11 @@ func (e *Engine) defaultTransport(ctx context.Context, route Route) (core.Provid
 	if err != nil {
 		return nil, err
 	}
+	if e.isPrivateProvider(route.Provider) {
+		if err := keepOnlyProvider(cfg, compiled, route.Provider); err != nil {
+			return nil, err
+		}
+	}
 	var transportProvider core.Provider
 	if e.adaptiveScorer != nil {
 		transportProvider, err = setup.DeploymentProviderFromStateWithOptions(cfg, compiled, setup.WithAdaptiveScorer(e.adaptiveScorer))
@@ -368,6 +373,13 @@ func (e *Engine) resolveSelection(ctx context.Context, req SelectionRequest) (Ro
 			selection.Provider = catalog.ProviderForModel(compiled, selection.Model)
 		}
 	}
+	// A model asked for by name goes to a provider that serves it, not to the
+	// saved private one that doesn't.
+	if req.Preference.PreferredProvider == "" && req.Preference.PreferredModelID != "" && e.isPrivateProvider(selection.Provider) {
+		if provider := providerOffering(compiled, selection.Model, selection.Provider); provider != "" {
+			selection.Provider = provider
+		}
+	}
 	if strings.TrimSpace(selection.Model) != "" {
 		err := validateRequirementsFromCatalog(compiled, selection.Model, req.Requirements)
 		if err == nil {
@@ -378,6 +390,18 @@ func (e *Engine) resolveSelection(ctx context.Context, req SelectionRequest) (Ro
 		// a capability-compatible route.
 		if req.Preference.PreferredModelID != "" && !req.Preference.AllowFallback {
 			return Route{}, err
+		}
+		// A private provider's requests stay with it, on another of its
+		// models if one fits.
+		if e.isPrivateProvider(selection.Provider) {
+			own := req
+			own.Preference.PreferredProvider = selection.Provider
+			modelID, _ := selectCompatibleModel(compiled, own)
+			if modelID == "" {
+				return Route{}, err
+			}
+			selection.Model = modelID
+			return selection, nil
 		}
 	}
 	modelID, providerID := selectCompatibleModel(compiled, req)

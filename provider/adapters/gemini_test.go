@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -1066,5 +1067,38 @@ func TestProcessStreamChunk_InvalidJSON(t *testing.T) {
 	cont := c.processStreamChunk(context.Background(), "not json", events)
 	if cont {
 		t.Fatal("processStreamChunk returned true, expected false")
+	}
+}
+
+// A caller that names a tool must get a call to it, not whatever the model
+// prefers.
+func TestGeminiToolChoice(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		choice core.ToolChoiceOption
+		want   string
+	}{
+		{core.ToolChoiceOption{Type: "auto"}, `{"functionCallingConfig":{"mode":"AUTO"}}`},
+		{core.ToolChoiceOption{Type: "none"}, `{"functionCallingConfig":{"mode":"NONE"}}`},
+		{core.ToolChoiceOption{Type: "any"}, `{"functionCallingConfig":{"mode":"ANY"}}`},
+		{core.ToolChoiceOption{Type: "tool", Name: "read"}, `{"functionCallingConfig":{"mode":"ANY","allowedFunctionNames":["read"]}}`},
+	} {
+		var body struct {
+			ToolConfig json.RawMessage `json:"toolConfig"`
+		}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			_, _ = io.WriteString(w, `{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}]}`)
+		}))
+		_, err := NewGeminiClient("AIza-test", server.URL).Chat(t.Context(),
+			[]core.RelayMessage{{Role: "user", Content: "hi"}},
+			core.ChatOptions{Model: "gemini-2.5-pro", ToolChoice: &tc.choice, Tools: []core.RelayTool{{Name: "read", Parameters: map[string]any{"type": "object"}}}})
+		server.Close()
+		if err != nil {
+			t.Fatalf("%+v: %v", tc.choice, err)
+		}
+		if string(body.ToolConfig) != tc.want {
+			t.Errorf("%+v: toolConfig = %s, want %s", tc.choice, body.ToolConfig, tc.want)
+		}
 	}
 }

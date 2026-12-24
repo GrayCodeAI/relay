@@ -42,7 +42,9 @@ func ResolveChatTransportFromSelection(ctx context.Context, selection SelectionS
 
 func resolveChatTransportSelection(ctx context.Context, selection SelectionState) (ChatTransport, error) {
 	transport := ChatTransport{Selection: selection}
-	if !selection.DeploymentRouting {
+	// The deployment router picks by model, so it could leave a local provider.
+	if !selection.DeploymentRouting || isLocalProvider(selection.Provider) {
+		transport.Selection.DeploymentRouting = false
 		transport.Provider = directChatProvider(ctx, selection.Provider)
 		return transport, nil
 	}

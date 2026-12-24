@@ -6,6 +6,7 @@
 // Supported surface:
 //
 //	POST /v1/chat/completions  OpenAI-compatible; stream=true emits SSE
+//	POST /v1/embeddings        OpenAI-compatible
 //	GET  /v1/models            catalog rows as OpenAI model objects
 //	GET  /healthz              liveness
 //	GET  /ready                engine can generate (catalog loadable)
@@ -14,18 +15,22 @@
 // Engine's SecretStore (OS keyring / configured store), exactly as for Go
 // hosts. Requests address models by the model id Relay resolves; use
 // "model" in the request body. Unknown models are rejected by the engine.
+//
+// Request parameters the gateway cannot honor are rejected with 400 rather
+// than ignored. A stream that fails ends with an SSE "error" event and never
+// with a finish_reason or [DONE]; see api/gateway.openapi.yaml.
 package httpapi
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/subtle"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
+	"math"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -49,47 +54,93 @@ type Options struct {
 	// and /ready stay open for load balancers. A non-empty APIKey must
 	// not be used with a non-loopback listen address without TLS.
 	APIKey string
+	// MaxBodyBytes caps a request body; larger requests get 413. Zero means
+	// DefaultMaxBodyBytes.
+	MaxBodyBytes int64
 }
+
+// DefaultMaxBodyBytes is the request body cap when Options sets none. It
+// leaves room for inline base64 images.
+const DefaultMaxBodyBytes = 32 << 20
 
 // Server is an http.Handler wrapping a Relay Generator.
 type Server struct {
-	gen    Generator
-	apiKey string
+	gen          Generator
+	apiKey       string
+	maxBodyBytes int64
 }
 
 // New returns a Server backed by gen with no authentication. Prefer
 // NewWithOptions for any network-exposed deployment.
-func New(gen Generator) *Server { return &Server{gen: gen} }
+func New(gen Generator) *Server { return NewWithOptions(gen, Options{}) }
 
 // NewWithOptions returns a Server backed by gen with the given options.
 func NewWithOptions(gen Generator, opts Options) *Server {
-	return &Server{gen: gen, apiKey: opts.APIKey}
+	maxBody := opts.MaxBodyBytes
+	if maxBody <= 0 {
+		maxBody = DefaultMaxBodyBytes
+	}
+	return &Server{gen: gen, apiKey: opts.APIKey, maxBodyBytes: maxBody}
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	switch {
-	case r.Method == http.MethodGet && r.URL.Path == "/healthz":
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-	case r.Method == http.MethodGet && r.URL.Path == "/ready":
-		s.handleReady(w, r)
-	case strings.HasPrefix(r.URL.Path, "/v1/"):
-		if !s.authorized(r) {
-			writeError(w, http.StatusUnauthorized, "invalid_api_key", "missing or invalid API key")
-			return
-		}
-		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/chat/completions":
-			s.handleChat(w, r)
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/embeddings":
-			s.handleEmbeddings(w, r)
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
-			s.handleModels(w, r)
-		default:
-			writeJSON(w, http.StatusNotFound, map[string]any{"error": map[string]any{"message": "not found", "type": "not_found"}})
-		}
-	default:
-		writeJSON(w, http.StatusNotFound, map[string]any{"error": map[string]any{"message": "not found", "type": "not_found"}})
+	if strings.HasPrefix(r.URL.Path, "/v1/") && !s.authorized(r) {
+		writeError(w, http.StatusUnauthorized, apiError{
+			Type: "authentication_error", Code: "invalid_api_key", Message: "missing or invalid API key",
+		})
+		return
 	}
+	var method string
+	var handler http.HandlerFunc
+	switch r.URL.Path {
+	case "/healthz":
+		method, handler = http.MethodGet, s.handleHealth
+	case "/ready":
+		method, handler = http.MethodGet, s.handleReady
+	case "/v1/models":
+		method, handler = http.MethodGet, s.handleModels
+	case "/v1/chat/completions":
+		method, handler = http.MethodPost, s.handleChat
+	case "/v1/embeddings":
+		method, handler = http.MethodPost, s.handleEmbeddings
+	default:
+		writeError(w, http.StatusNotFound, apiError{Type: "not_found", Message: "not found"})
+		return
+	}
+	if r.Method != method {
+		w.Header().Set("Allow", method)
+		writeError(w, http.StatusMethodNotAllowed, apiError{
+			Type: "invalid_request_error", Message: r.URL.Path + " requires " + method,
+		})
+		return
+	}
+	handler(w, r)
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// readJSON decodes the request body into v. It answers the request itself and
+// returns false when the body is oversized or malformed.
+func (s *Server) readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.maxBodyBytes))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeError(w, http.StatusRequestEntityTooLarge, apiError{
+				Type: "invalid_request_error", Code: "request_too_large", Message: "request body is too large",
+			})
+			return false
+		}
+		writeError(w, http.StatusBadRequest, invalidRequest("could not read request body"))
+		return false
+	}
+	if err := json.Unmarshal(body, v); err != nil {
+		writeError(w, http.StatusBadRequest, invalidRequest("invalid JSON: "+err.Error()))
+		return false
+	}
+	return true
 }
 
 // authorized reports whether the request carries the configured API key.
@@ -111,10 +162,16 @@ func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	_, err := s.gen.ListModels(ctx, "", false)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "relay_not_ready", err.Error())
+		writeError(w, http.StatusServiceUnavailable, apiError{Type: "api_error", Code: "relay_not_ready", Message: err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+}
+
+type modelObject struct {
+	ID      string `json:"id"`
+	Object  string `json:"object"`
+	OwnedBy string `json:"owned_by"`
 }
 
 func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
@@ -122,7 +179,7 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	models, err := s.gen.ListModels(ctx, r.URL.Query().Get("provider"), false)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "relay_error", err.Error())
+		writeEngineError(w, err)
 		return
 	}
 	out := make([]modelObject, 0, len(models))
@@ -132,477 +189,70 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": out})
 }
 
-// --- request translation -------------------------------------------------
-
-type chatRequest struct {
-	Model            string                `json:"model"`
-	Messages         []openAIMessage       `json:"messages"`
-	Stream           bool                  `json:"stream"`
-	Temperature      *float64              `json:"temperature"`
-	MaxTokens        *int                  `json:"max_tokens"`
-	Tools            []openAITool          `json:"tools"`
-	ToolChoice       *openAIToolChoice     `json:"tool_choice"`
-	ResponseFormat   *openAIResponseFormat `json:"response_format"`
-	Stop             json.RawMessage       `json:"stop"`
-	PresencePenalty  *float64              `json:"presence_penalty"`
-	FrequencyPenalty *float64              `json:"frequency_penalty"`
-	TopP             *float64              `json:"top_p"`
-	TopK             *int                  `json:"top_k"`
-	ReasoningEffort  string                `json:"reasoning_effort"`
-	StreamOptions    *struct {
-		IncludeUsage bool `json:"include_usage"`
-	} `json:"stream_options"`
-	User string `json:"user"`
-}
-
-type openAIMessage struct {
-	Role       string             `json:"role"`
-	Content    json.RawMessage    `json:"content"`
-	ToolCallID string             `json:"tool_call_id,omitempty"`
-	Name       string             `json:"name,omitempty"`
-	ToolCalls  []openAIToolCallIn `json:"tool_calls,omitempty"`
-}
-
-type openAIToolCallIn struct {
-	ID       string `json:"id"`
-	Type     string `json:"type"`
-	Function struct {
-		Name      string          `json:"name"`
-		Arguments json.RawMessage `json:"arguments"`
-	} `json:"function"`
-}
-
-type openAITool struct {
-	Type     string `json:"type"`
-	Function struct {
-		Name        string          `json:"name"`
-		Description string          `json:"description"`
-		Parameters  json.RawMessage `json:"parameters"`
-	} `json:"function"`
-}
-
-type openAIToolChoice struct {
-	Type     string `json:"type"`
-	Function struct {
-		Name string `json:"name"`
-	} `json:"function"`
-}
-
-type openAIResponseFormat struct {
-	Type       string          `json:"type"`
-	JSONSchema json.RawMessage `json:"json_schema"`
-}
-
-type modelObject struct {
-	ID      string `json:"id"`
-	Object  string `json:"object"`
-	OwnedBy string `json:"owned_by"`
-}
-
-func toGenerateRequest(req chatRequest) (engine.GenerateRequest, error) {
-	if strings.TrimSpace(req.Model) == "" {
-		return engine.GenerateRequest{}, errors.New("model is required")
-	}
-	if len(req.Messages) == 0 {
-		return engine.GenerateRequest{}, errors.New("messages must not be empty")
-	}
-	gr := engine.GenerateRequest{
-		Preference: engine.Preference{PreferredModelID: req.Model},
-		Limits:     engine.Limits{MaxOutputTokens: 0},
-		Options:    engine.GenerationOptions{},
-	}
-	if req.MaxTokens != nil {
-		gr.Limits.MaxOutputTokens = *req.MaxTokens
-	}
-	gr.Temperature = req.Temperature
-	if req.TopP != nil {
-		gr.Options.TopP = req.TopP
-	}
-	if req.TopK != nil {
-		gr.Options.TopK = req.TopK
-	}
-	gr.Options.PresencePenalty = req.PresencePenalty
-	gr.Options.FrequencyPenalty = req.FrequencyPenalty
-	if req.ReasoningEffort != "" {
-		gr.Options.ReasoningEffort = req.ReasoningEffort
-	}
-	if req.ToolChoice != nil {
-		choice := &engine.ToolChoice{Type: req.ToolChoice.Type}
-		if req.ToolChoice.Type == "function" {
-			choice.Name = req.ToolChoice.Function.Name
-		}
-		gr.Options.ToolChoice = choice
-	}
-	if req.ResponseFormat != nil && req.ResponseFormat.Type == "json_schema" {
-		gr.OutputSchema = string(req.ResponseFormat.JSONSchema)
-	}
-	var stops []string
-	switch {
-	case len(req.Stop) > 0 && req.Stop[0] == '[':
-		if err := json.Unmarshal(req.Stop, &stops); err != nil {
-			return engine.GenerateRequest{}, fmt.Errorf("stop: %w", err)
-		}
-	case len(req.Stop) > 0 && req.Stop[0] == '"':
-		var s string
-		if err := json.Unmarshal(req.Stop, &s); err != nil {
-			return engine.GenerateRequest{}, fmt.Errorf("stop: %w", err)
-		}
-		stops = []string{s}
-	}
-	if len(stops) > 0 {
-		gr.Options.StopSequences = stops
-	}
-	for _, tm := range req.Tools {
-		var params map[string]any
-		if len(tm.Function.Parameters) > 0 {
-			_ = json.Unmarshal(tm.Function.Parameters, &params)
-		}
-		gr.Tools = append(gr.Tools, engine.Tool{
-			Name:        tm.Function.Name,
-			Description: tm.Function.Description,
-			Parameters:  params,
-		})
-	}
-	msgs := make([]engine.Message, 0, len(req.Messages))
-	for _, m := range req.Messages {
-		msg := engine.Message{Role: m.Role}
-		if len(m.Content) > 0 && m.Content[0] == '"' {
-			var text string
-			if err := json.Unmarshal(m.Content, &text); err != nil {
-				return engine.GenerateRequest{}, fmt.Errorf("message content: %w", err)
-			}
-			msg.Content = text
-		} else if len(m.Content) > 0 {
-			var parts []struct {
-				Type     string `json:"type"`
-				Text     string `json:"text"`
-				ImageURL *struct {
-					URL string `json:"url"`
-				} `json:"image_url"`
-			}
-			if err := json.Unmarshal(m.Content, &parts); err != nil {
-				return engine.GenerateRequest{}, fmt.Errorf("message content: %w", err)
-			}
-			for _, p := range parts {
-				switch p.Type {
-				case "text":
-					msg.ContentParts = append(msg.ContentParts, engine.ContentPart{Type: "text", Text: p.Text})
-				case "image_url":
-					if p.ImageURL != nil {
-						msg.ContentParts = append(msg.ContentParts, engine.ContentPart{
-							Type:     "image_url",
-							ImageURL: &engine.ImageURLPart{URL: p.ImageURL.URL},
-						})
-					}
-				}
-			}
-			if len(msg.ContentParts) == 0 {
-				msg.Content = string(m.Content)
-			}
-		}
-		if m.Role == "tool" {
-			msg.ToolResults = []engine.ToolResult{{
-				ToolUseID: m.ToolCallID,
-				Content:   msg.Content,
-				IsError:   false,
-			}}
-		}
-		for _, tc := range m.ToolCalls {
-			var args map[string]any
-			if len(tc.Function.Arguments) > 0 {
-				_ = json.Unmarshal(tc.Function.Arguments, &args)
-			}
-			msg.ToolUse = append(msg.ToolUse, engine.ToolCall{
-				ID:        tc.ID,
-				Name:      tc.Function.Name,
-				Arguments: args,
-			})
-		}
-		msgs = append(msgs, msg)
-	}
-	gr.Messages = msgs
-	return gr, nil
-}
-
-// --- chat handling ------------------------------------------------------
-
-func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "could not read request body")
-		return
-	}
-	var req chatRequest
-	if err := json.Unmarshal(body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON: "+err.Error())
-		return
-	}
-	gr, err := toGenerateRequest(req)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
-		return
-	}
-	if req.Stream {
-		s.handleChatStream(w, r, gr)
-		return
-	}
-	resp, err := s.gen.Generate(r.Context(), gr)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "relay_error", err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, openAIResponseFrom(resp, req.Model, false))
-}
-
-type chatChoice struct {
-	Index        int       `json:"index"`
-	Message      oaMessage `json:"message"`
-	FinishReason string    `json:"finish_reason"`
-}
-
-type oaMessage struct {
-	Role      string              `json:"role"`
-	Content   string              `json:"content,omitempty"`
-	ToolCalls []openAIToolCallOut `json:"tool_calls,omitempty"`
-}
-
-type openAIToolCallOut struct {
-	ID       string `json:"id"`
-	Type     string `json:"type"`
-	Function struct {
-		Name      string `json:"name"`
-		Arguments string `json:"arguments"`
-	} `json:"function"`
-}
-
-type usageObject struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
-	TotalTokens      int `json:"total_tokens"`
-}
-
-type chatCompletionResponse struct {
-	ID      string       `json:"id"`
-	Object  string       `json:"object"`
-	Created int64        `json:"created"`
-	Model   string       `json:"model"`
-	Choices []chatChoice `json:"choices"`
-	Usage   *usageObject `json:"usage,omitempty"`
-}
-
-func newID() string {
-	b := make([]byte, 8)
-	_, _ = rand.Read(b)
-	return "chatcmpl-" + strconv.FormatInt(time.Now().UnixNano()%1000000000, 10) + "-" + fmt.Sprintf("%x", b)
-}
-
-func openAIResponseFrom(resp *engine.GenerateResponse, requestedModel string, _ bool) chatCompletionResponse {
-	model := requestedModel
-	if resp.Route != nil && resp.Route.Model != "" {
-		model = resp.Route.Model
-	}
-	var usage *usageObject
-	if resp.Usage != nil {
-		usage = &usageObject{
-			PromptTokens:     resp.Usage.PromptTokens,
-			CompletionTokens: resp.Usage.CompletionTokens,
-			TotalTokens:      resp.Usage.TotalTokens,
-		}
-	}
-	ch := chatChoice{
-		Index:        0,
-		Message:      oaMessage{Role: "assistant", Content: resp.Content},
-		FinishReason: mapFinishReason(resp.FinishReason),
-	}
-	for _, tc := range resp.ToolCalls {
-		raw, _ := json.Marshal(tc.Arguments)
-		var out openAIToolCallOut
-		out.ID = tc.ID
-		out.Type = "function"
-		out.Function.Name = tc.Name
-		out.Function.Arguments = string(raw)
-		ch.Message.ToolCalls = append(ch.Message.ToolCalls, out)
-	}
-	return chatCompletionResponse{
-		ID:      newID(),
-		Object:  "chat.completion",
-		Created: time.Now().Unix(),
-		Model:   model,
-		Choices: []chatChoice{ch},
-		Usage:   usage,
-	}
-}
-
-func mapFinishReason(r string) string {
-	switch r {
-	case "tool_calls":
-		return "tool_calls"
-	case "length":
-		return "length"
-	default:
-		return "stop"
-	}
-}
-
-func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request, gr engine.GenerateRequest) {
-	stream, err := s.gen.Stream(r.Context(), gr)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "relay_error", err.Error())
-		return
-	}
-	defer stream.Close()
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		writeError(w, http.StatusInternalServerError, "streaming_unsupported", "response does not support flushing")
-		return
-	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	id := newID()
-	model := gr.Preference.PreferredModelID
-	created := time.Now().Unix()
-	roleSent := false
-	writeChunk := func(delta map[string]any, finish *string) {
-		chunk := map[string]any{
-			"id":      id,
-			"object":  "chat.completion.chunk",
-			"created": created,
-			"model":   model,
-		}
-		if delta != nil {
-			chunk["choices"] = []any{map[string]any{"index": 0, "delta": delta, "finish_reason": nil}}
-		} else {
-			chunk["choices"] = []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": *finish}}
-		}
-		_, _ = fmt.Fprintf(w, "data: %s\n\n", mustJSON(chunk))
-		flusher.Flush()
-	}
-	for stream.Next() {
-		ev := stream.Event()
-		if ev.Route != nil && ev.Route.Model != "" {
-			model = ev.Route.Model
-		}
-		switch ev.Type {
-		case engine.EventContentDelta:
-			if !roleSent {
-				writeChunk(map[string]any{"role": "assistant"}, nil)
-				roleSent = true
-			}
-			writeChunk(map[string]any{"content": ev.Content}, nil)
-		case engine.EventToolCallStart, engine.EventToolCallDone:
-			if ev.ToolCall != nil && ev.ToolCall.Name != "" {
-				if !roleSent {
-					writeChunk(map[string]any{"role": "assistant"}, nil)
-					roleSent = true
-				}
-				args, _ := json.Marshal(ev.ToolCall.Arguments)
-				writeChunk(map[string]any{"tool_calls": []any{map[string]any{
-					"index": 0,
-					"id":    ev.ToolCall.ID,
-					"type":  "function",
-					"function": map[string]any{
-						"name":      ev.ToolCall.Name,
-						"arguments": string(args),
-					},
-				}}}, nil)
-			}
-		case engine.EventUsage:
-			// Terminal usage chunk only when requested via include_usage;
-			// the default path emits finish_reason on the final chunk.
-		case engine.EventDone:
-			finish := "stop"
-			switch ev.StopReason {
-			case "tool_calls":
-				finish = "tool_calls"
-			case "length":
-				finish = "length"
-			}
-			writeChunk(nil, &finish)
-			_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
-			flusher.Flush()
-			return
-		case engine.EventCancelled:
-			writeChunk(nil, new("stop"))
-			_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
-			flusher.Flush()
-			return
-		}
-	}
-	if err := stream.Err(); err != nil {
-		writeChunk(nil, new("stop"))
-		_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", mustJSON(map[string]any{"error": err.Error()}))
-		flusher.Flush()
-		return
-	}
-	_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
-	flusher.Flush()
-}
-
-func mustJSON(v any) []byte {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return []byte(`{"error":"marshal failed"}`)
-	}
-	return b
-}
-
 // --- embeddings -----------------------------------------------------------
 
 type embeddingRequest struct {
-	Model    string          `json:"model"`
-	Input    json.RawMessage `json:"input"` // string or []string
-	Encoding json.RawMessage `json:"encoding_format,omitempty"`
+	Model          string          `json:"model"`
+	Input          json.RawMessage `json:"input"` // string or []string
+	EncodingFormat string          `json:"encoding_format"`
+	Dimensions     *int            `json:"dimensions"`
 }
 
 func (s *Server) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "invalid_request", "embeddings requires POST")
-		return
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "could not read request body")
-		return
-	}
 	var req embeddingRequest
-	if err := json.Unmarshal(body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON: "+err.Error())
+	if !s.readJSON(w, r, &req) {
 		return
 	}
 	inputs, err := parseEmbeddingInput(req.Input)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		writeError(w, http.StatusBadRequest, invalidRequest(err.Error()))
+		return
+	}
+	if req.Dimensions != nil {
+		writeError(w, http.StatusBadRequest, unsupported("dimensions"))
+		return
+	}
+	// The official OpenAI clients ask for base64 unless told otherwise, and
+	// the JavaScript one decodes the answer without checking its type.
+	var render func([]float32) any
+	switch req.EncodingFormat {
+	case "", "float":
+		render = func(vector []float32) any { return vector }
+	case "base64":
+		render = func(vector []float32) any { return encodeVector(vector) }
+	default:
+		writeError(w, http.StatusBadRequest, invalidRequest(`encoding_format must be "float" or "base64"`))
 		return
 	}
 	resp, err := s.gen.Embed(r.Context(), engine.EmbeddingRequest{Model: req.Model, Input: inputs})
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "relay_error", err.Error())
+		writeEngineError(w, err)
 		return
 	}
 	data := make([]map[string]any, 0, len(resp.Embeddings))
-	for i, vec := range resp.Embeddings {
+	for i, vector := range resp.Embeddings {
 		data = append(data, map[string]any{
 			"object":    "embedding",
 			"index":     i,
-			"embedding": vec,
+			"embedding": render(vector),
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"object": "list",
-		"model":  resp.Model,
-		"data":   data,
-		"usage":  embeddingUsageJSON(resp.Usage),
-	})
+	out := map[string]any{"object": "list", "model": resp.Model, "data": data}
+	// Absent usage means the provider reported none; zeros would claim the
+	// call was free.
+	if resp.Usage != nil {
+		out["usage"] = map[string]any{"prompt_tokens": resp.Usage.PromptTokens, "total_tokens": resp.Usage.TotalTokens}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
-// embeddingUsageJSON renders OpenAI-style token usage, tolerating a nil
-// Usage (some providers do not report embedding tokens).
-func embeddingUsageJSON(u *engine.Usage) map[string]any {
-	if u == nil {
-		return map[string]any{"prompt_tokens": 0, "total_tokens": 0}
+// encodeVector renders a vector as base64 little-endian float32s.
+func encodeVector(vector []float32) string {
+	raw := make([]byte, 0, 4*len(vector))
+	for _, value := range vector {
+		raw = binary.LittleEndian.AppendUint32(raw, math.Float32bits(value))
 	}
-	return map[string]any{"prompt_tokens": u.PromptTokens, "total_tokens": u.TotalTokens}
+	return base64.StdEncoding.EncodeToString(raw)
 }
 
 func parseEmbeddingInput(raw json.RawMessage) ([]string, error) {
@@ -624,10 +274,4 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
-}
-
-func writeError(w http.ResponseWriter, status int, typ, msg string) {
-	writeJSON(w, status, map[string]any{
-		"error": map[string]any{"message": msg, "type": typ, "code": nil},
-	})
 }

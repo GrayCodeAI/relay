@@ -330,9 +330,8 @@ func buildRequestBase(messages []core.RelayMessage, opts core.ChatOptions, strea
 	if opts.ResponseFormat != nil {
 		rf := map[string]interface{}{"type": opts.ResponseFormat.Type}
 		if opts.ResponseFormat.Schema != "" && opts.ResponseFormat.Type == "json_schema" {
-			var schema map[string]interface{}
-			if json.Unmarshal([]byte(opts.ResponseFormat.Schema), &schema) == nil {
-				rf["json_schema"] = schema
+			if format, err := core.ParseJSONSchemaFormat(opts.ResponseFormat.Schema); err == nil {
+				rf["json_schema"] = format.OpenAI()
 			}
 		}
 		req.ResponseFormat = rf
@@ -355,6 +354,10 @@ func buildRequestBase(messages []core.RelayMessage, opts core.ChatOptions, strea
 	}
 	if opts.ToolChoice != nil {
 		req.ToolChoice = openAIToolChoice(opts.ToolChoice)
+		if opts.ToolChoice.DisableParallelToolUse && len(opts.Tools) > 0 {
+			parallel := false
+			req.ParallelToolCalls = &parallel
+		}
 	}
 	if opts.PresencePenalty != nil {
 		req.PresencePenalty = opts.PresencePenalty

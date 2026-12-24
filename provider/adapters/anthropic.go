@@ -216,9 +216,8 @@ func resolveOutputConfig(opts core.ChatOptions) *anthropicOutputConfig {
 	}
 	cfg := &anthropicOutputConfig{Effort: opts.OutputEffort}
 	if opts.OutputSchema != "" {
-		var schema map[string]interface{}
-		if json.Unmarshal([]byte(opts.OutputSchema), &schema) == nil {
-			cfg.Format = &anthropicOutputFormat{Type: "json_schema", Schema: schema}
+		if format, err := core.ParseJSONSchemaFormat(opts.OutputSchema); err == nil {
+			cfg.Format = &anthropicOutputFormat{Type: "json_schema", Schema: format.Schema}
 		}
 	}
 	return cfg
@@ -473,8 +472,7 @@ func (c *AnthropicClient) buildAnthropicRequest(ctx context.Context, messages []
 			if opts.ResponseFormat.Schema == "" {
 				return nil, nil, fmt.Errorf("relay: anthropic json_schema response format requires a schema")
 			}
-			var schema map[string]interface{}
-			if err := json.Unmarshal([]byte(opts.ResponseFormat.Schema), &schema); err != nil {
+			if _, err := core.ParseJSONSchemaFormat(opts.ResponseFormat.Schema); err != nil {
 				return nil, nil, fmt.Errorf("relay: invalid anthropic response schema: %w", err)
 			}
 			opts.OutputSchema = opts.ResponseFormat.Schema
