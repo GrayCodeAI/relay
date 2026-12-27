@@ -43,7 +43,7 @@ func (e *Engine) Embed(ctx context.Context, req EmbeddingRequest) (*EmbeddingRes
 	}
 	provider, err := e.resolveTransport(ctx, route)
 	if err != nil {
-		return nil, classify("resolve_transport", route, err)
+		return nil, classifyRequest(ctx, "resolve_transport", route, err)
 	}
 	embedder, ok := provider.(core.Embedder)
 	if !ok {
@@ -55,7 +55,7 @@ func (e *Engine) Embed(ctx context.Context, req EmbeddingRequest) (*EmbeddingRes
 		Params: req.Params,
 	})
 	if err != nil {
-		return nil, classify("embed", route, err)
+		return nil, classifyRequest(ctx, "embed", route, err)
 	}
 	return &EmbeddingResponse{
 		Embeddings: resp.Embeddings,

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"net"
 	"strings"
 
 	"github.com/GrayCodeAI/relay/provider/core"
@@ -23,12 +24,34 @@ func mapFailureCode(fc core.FailureCode) (ErrorCode, bool) {
 		return ErrorRateLimited, true
 	case core.FailureCodeUnknownModel, core.FailureCodeModelUnsupported:
 		return ErrorModelUnavailable, false
-	case core.FailureCodeServer, core.FailureCodeTransport, core.FailureCodeStreamClosed,
+	case core.FailureCodeServer, core.FailureCodeTimeout, core.FailureCodeTransport, core.FailureCodeStreamClosed,
 		core.FailureCodeEmptyResponse, core.FailureCodeMalformedResponse, core.FailureCodeInvalidToolArguments:
 		return ErrorProviderUnavailable, true
 	default:
 		return "", false
 	}
+}
+
+// A provider's HTTP client can hit its own deadline while the request is
+// still live. Check the request context before releasing it, just as the
+// stream forwarder does for failures after the first event.
+func classifyRequest(ctx context.Context, operation string, route Route, err error) error {
+	if cause := ctx.Err(); cause != nil {
+		if !errors.Is(err, cause) {
+			err = cause
+		}
+	} else if isTimeout(err) || errors.Is(err, context.Canceled) {
+		return &Error{
+			Code: ErrorProviderUnavailable, Operation: operation, Provider: route.Provider, Model: route.Model,
+			Message: err.Error(), Retryable: true, Cause: err,
+		}
+	}
+	return classify(operation, route, err)
+}
+
+func isTimeout(err error) bool {
+	var transportErr net.Error
+	return errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &transportErr) && transportErr.Timeout())
 }
 
 func classify(operation string, route Route, err error) error {
