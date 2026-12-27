@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/GrayCodeAI/relay/credentials"
@@ -34,15 +35,13 @@ type FailureSnapshot struct {
 func NormalizeFailure(err error) FailureSnapshot {
 	snap := core.NormalizeFailure(err)
 	mapped, retryable := mapFailureCode(snap.Code)
-	if mapped == "" {
-		var engErr *Error
-		if err != nil {
-			classified := classify("normalize", Route{}, err)
-			if e, ok := classified.(*Error); ok {
-				engErr = e
-			}
-		}
-		if engErr != nil {
+	// Only the engine had the request context when the call failed. Keep
+	// its decision even when a wrapped cause matches a timeout sentinel.
+	var engErr *Error
+	if errors.As(err, &engErr) && engErr.Code == ErrorCancelled {
+		mapped = ErrorCancelled
+	} else if mapped == "" {
+		if errors.As(classify("normalize", Route{}, err), &engErr) {
 			mapped = engErr.Code
 			retryable = engErr.Retryable
 		} else {
@@ -57,7 +56,7 @@ func NormalizeFailure(err error) FailureSnapshot {
 		RetryAfter:    snap.RetryAfter,
 		RequestID:     snap.RequestID,
 		OffloadImages: snap.OffloadImages,
-		Retryable:     retryable || core.IsRetryChoice(snap.Code),
+		Retryable:     mapped != ErrorCancelled && (retryable || core.IsRetryChoice(snap.Code)),
 	}
 }
 

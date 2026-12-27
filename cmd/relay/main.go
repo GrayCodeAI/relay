@@ -34,7 +34,7 @@ const usage = `relay is a model gateway with an OpenAI-compatible HTTP API.
 
 Usage:
   relay serve [flags]   serve the gateway (relay serve -h lists the flags)
-  relay version         print the version
+  relay version         print the version (also --version)
 `
 
 func main() {
@@ -46,7 +46,9 @@ func main() {
 
 func run(ctx context.Context, args []string, envKey string, stdout, stderr io.Writer) int {
 	command := "serve"
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+	if len(args) == 1 && args[0] == "--version" {
+		command = "version"
+	} else if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		command, args = args[0], args[1:]
 	}
 	switch command {

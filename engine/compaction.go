@@ -15,12 +15,13 @@ func (e *Engine) SupportsNativeCompaction(ctx context.Context, provider, model s
 // CompactNative performs provider-native compaction and returns a normalized
 // summary. Conversation mutation remains the host's responsibility.
 func (e *Engine) CompactNative(ctx context.Context, req NativeCompactionRequest) (string, error) {
-	result, err := runtime.CompactNativeConversationWithStore(nonNilContext(ctx), runtime.NativeCompactionOpts{
+	ctx = nonNilContext(ctx)
+	result, err := runtime.CompactNativeConversationWithStore(ctx, runtime.NativeCompactionOpts{
 		Provider: req.Provider, Model: req.Model, Messages: toClientMessages(req.Messages),
 		ContextWindow: req.ContextWindow, ThresholdPct: req.ThresholdPct, MaxOutputTokens: req.MaxOutputTokens,
 	}, e.secretStore)
 	if err != nil {
-		return "", classify("native_compaction", Route{Provider: req.Provider, Model: req.Model}, err)
+		return "", classifyRequest(ctx, "native_compaction", Route{Provider: req.Provider, Model: req.Model}, err)
 	}
 	return result.Summary, nil
 }

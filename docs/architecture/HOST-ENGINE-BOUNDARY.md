@@ -184,6 +184,12 @@ additive and must be ignored safely. Relay emits tool requests; Reflect authoriz
 and executes tools, appends results to its history, and begins the next model
 turn.
 
+Before output, both `Generate` and `Stream` report an upstream timeout as a
+retryable `ErrorProviderUnavailable`. Cancelling the request or exceeding its
+own deadline produces a non-retryable `ErrorCancelled`. Use the engine error
+code or `NormalizeFailure` to tell them apart. Both can wrap
+`context.DeadlineExceeded`.
+
 Every stream ends exactly once:
 
 - `done` — success; `Err()` stays nil.

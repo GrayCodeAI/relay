@@ -102,6 +102,10 @@ func TestCommands(t *testing.T) {
 	if code := run(t.Context(), []string{"version"}, "", &out, io.Discard); code != 0 || strings.TrimSpace(out.String()) == "" {
 		t.Errorf("version: code = %d, output = %q", code, out.String())
 	}
+	var flagOut bytes.Buffer
+	if code := run(t.Context(), []string{"--version"}, "", &flagOut, io.Discard); code != 0 || flagOut.String() != out.String() {
+		t.Errorf("--version: code = %d, output = %q", code, flagOut.String())
+	}
 	var stderr bytes.Buffer
 	if code := run(t.Context(), []string{"sevre"}, "", io.Discard, &stderr); code != 2 || !strings.Contains(stderr.String(), "unknown command") {
 		t.Errorf("typo: code = %d, stderr = %q", code, stderr.String())

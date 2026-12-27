@@ -461,6 +461,7 @@ func (r *DeploymentRouter) adaptiveCandidates(target deploymentTarget, choices [
 		}
 		if offering, _, err := r.resolveOffering(target, choice.DeploymentID); err == nil {
 			cand.InputCostPer1M, cand.OutputCostPer1M, cand.CacheReadCostPer1 = offeringRatesPer1M(offering)
+			cand.Free = offering.Pricing.Status == catalog.PricingFree
 		}
 		cands = append(cands, cand)
 	}

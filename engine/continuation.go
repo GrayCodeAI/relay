@@ -89,7 +89,15 @@ func streamWithContinuation(ctx context.Context, provider core.Provider, message
 			)
 			next, err := provider.StreamChat(streamCtx, msgs, opts)
 			if err != nil {
-				_ = emitEngineEvent(streamCtx, out, core.RelayStreamEvent{Type: "error", Error: err.Error(), RequestID: requestID})
+				event := core.RelayStreamEvent{Type: "error", Error: err.Error(), RequestID: requestID}
+				failure := core.NormalizeFailure(err)
+				switch {
+				case isTimeout(err) || failure.Code == core.FailureCodeTimeout:
+					event.ErrorInfo = &llm.StreamErrorInfo{Kind: llm.ErrKindTimeout, Retryable: true}
+				case failure.Code == core.FailureCodeAborted:
+					event.ErrorInfo = &llm.StreamErrorInfo{Kind: llm.ErrKindCanceled}
+				}
+				_ = emitEngineEvent(streamCtx, out, event)
 				return
 			}
 			current = next

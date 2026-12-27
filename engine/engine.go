@@ -157,7 +157,7 @@ func (e *Engine) Generate(ctx context.Context, req GenerateRequest) (*GenerateRe
 	defer cancel()
 	resp, err := provider.Chat(callCtx, toClientMessages(req.Messages), toClientOptions(req, route, false))
 	if err != nil {
-		return nil, classify("generate", route, err)
+		return nil, classifyRequest(callCtx, "generate", route, err)
 	}
 	return fromClientResponse(resp, route), nil
 }
@@ -190,8 +190,9 @@ func (e *Engine) stream(ctx context.Context, req GenerateRequest) (*Stream, erro
 	callCtx, cancel := requestContext(ctx, req.Limits.Timeout)
 	source, err := streamWithContinuation(callCtx, provider, toClientMessages(req.Messages), toClientOptions(req, route, true), req.Limits)
 	if err != nil {
+		err = classifyRequest(callCtx, "stream", route, err)
 		cancel()
-		return nil, classify("stream", route, err)
+		return nil, err
 	}
 	return newStream(callCtx, cancel, source, route), nil
 }
@@ -296,7 +297,7 @@ func (e *Engine) resolveProvider(ctx context.Context, req GenerateRequest) (Rout
 	}
 	provider, err := e.resolveTransport(ctx, route)
 	if err != nil {
-		return Route{}, nil, classify("resolve_transport", route, err)
+		return Route{}, nil, classifyRequest(ctx, "resolve_transport", route, err)
 	}
 	// Guard against a transport that returns (nil, nil): resolveTransport is a
 	// pluggable func field (custom gateways can override it), and a nil
