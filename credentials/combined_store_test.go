@@ -211,6 +211,65 @@ func TestCombinedStore_DeleteInvalidatesCache(t *testing.T) {
 	}
 }
 
+// Block one lookup after it observes the old value, until a write completes.
+type pausedLookup struct {
+	MapStore
+	once   sync.Once
+	read   chan struct{}
+	resume chan struct{}
+}
+
+func (s *pausedLookup) Get(ctx context.Context, account string) (string, error) {
+	value, err := s.MapStore.Get(ctx, account)
+	s.once.Do(func() {
+		close(s.read)
+		<-s.resume
+	})
+	return value, err
+}
+
+func TestCombinedStore_LateLookupCannotRefillInvalidatedCache(t *testing.T) {
+	for _, tt := range []struct{ name, before, after string }{
+		{"replace", "old", "new"},
+		{"delete", "old", ""},
+		{"insert", "", "new"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			backend := &pausedLookup{read: make(chan struct{}), resume: make(chan struct{})}
+			store := &CombinedStore{Keychain: backend}
+			if err := backend.Set(ctx, "test", tt.before); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_, _ = store.Get(ctx, "test")
+			}()
+			<-backend.read
+			var err error
+			if tt.after == "" {
+				err = store.Delete(ctx, "test")
+			} else {
+				err = store.Set(ctx, "test", tt.after)
+			}
+			close(backend.resume)
+			<-done
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := store.Get(ctx, "test")
+			if tt.after == "" {
+				if !errors.Is(err, ErrNotFound) || got != "" {
+					t.Error("deleted entry was cached again")
+				}
+			} else if err != nil || got != tt.after {
+				t.Error("late read hid the new value")
+			}
+		})
+	}
+}
+
 // --- DefaultStore / SetDefaultStore tests ---
 
 func TestSetDefaultStore_Override(t *testing.T) {

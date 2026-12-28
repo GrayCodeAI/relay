@@ -7,6 +7,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ## [Unreleased]
 
+### Fixed
+
+- A conversation that disconnects before completion now ends with an error. If a continuation fails, the error includes the last saved reply ID. The internal OpenAI-compatible endpoint no longer sends a success marker after an error.
+- Follow-ups retain the complete answer after a continuation and inherit the model chosen for the first turn. Missing usage no longer allows unbounded continuations.
+- Reopened conversation histories follow their parent links, including histories saved with repeated sequence numbers. A failed branch deletion keeps the active conversation in place.
+- Python and TypeScript clients preserve partial text and raise `RelayStreamError` for malformed stream events, including invalid text and tool call deltas.
+- Legacy credential imports preserve the source on conflicting values, unknown entries, failed writes and unverified copies. Retrying skips verified matches.
+- Models without a listed price now report an unknown price. A known context size no longer makes them look free. Local models stay free.
+- A delayed keychain read can no longer cache an obsolete value or a miss after a successful update or deletion.
+
 ## [1.2.0] — 2026-12-15
 
 ### Added

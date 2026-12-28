@@ -123,14 +123,29 @@ func TestValidateGenerateRequest(t *testing.T) {
 }
 
 func TestModelPriceKnownContract(t *testing.T) {
-	if !modelPriceKnown("openrouter/model:free", "", 0, 0, 0) {
-		t.Fatal("explicitly free model should have known zero price")
+	for _, tt := range []struct {
+		name, id, provider string
+		input              float64
+		status             catalog.PricingStatus
+		want               bool
+	}{
+		{name: "listed price", id: "model", provider: "openrouter", input: 3, status: catalog.PricingKnown, want: true},
+		{name: "free by name", id: "openrouter/model:free", provider: "openrouter", want: true},
+		{name: "free in the catalog", id: "model", provider: "openrouter", status: catalog.PricingFree, want: true},
+		{name: "local provider", id: "model", provider: "ollama", status: catalog.PricingUnknown, want: true},
+		{name: "no listed price", id: "model", provider: "openrouter", status: catalog.PricingUnknown},
+	} {
+		if got := modelPriceKnown(tt.id, "", tt.input, 0, tt.status, tt.provider); got != tt.want {
+			t.Errorf("%s: known = %v, want %v", tt.name, got, tt.want)
+		}
 	}
-	if !modelPriceKnown("model", "Model", 0, 0, 128000) {
-		t.Fatal("catalog model with context metadata should have known price")
-	}
-	if modelPriceKnown("model", "Model", 0, 0, 0) {
-		t.Fatal("bare live model row should keep price unknown")
+}
+
+func TestContextSizeDoesNotMakeAPriceKnown(t *testing.T) {
+	models := modelsFromCatalogEntries(&catalog.CompiledCatalog{}, "openrouter",
+		[]catalog.ModelCatalogEntry{{ID: "vendor/model", ContextWindow: 128000}}, "live", false, false)
+	if len(models) != 1 || models[0].PriceKnown {
+		t.Fatalf("models = %+v, want one with an unknown price", models)
 	}
 }
 

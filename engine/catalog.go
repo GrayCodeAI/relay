@@ -125,7 +125,7 @@ func snapshotFromCompiled(compiled *catalog.CompiledCatalog) CatalogSnapshot {
 			GatewayID:     NormalizeProviderID(catalog.GatewayForModel(compiled, id)),
 			ContextWindow: model.ContextWindow, MaxOutputTokens: model.MaxOutput,
 			InputPricePer1M: inputPrice, OutputPricePer1M: outputPrice,
-			PriceKnown:   modelPriceKnown(id, model.Name, inputPrice, outputPrice, model.ContextWindow),
+			PriceKnown:   modelPriceKnown(id, model.Name, inputPrice, outputPrice, offering.Pricing.Status, model.ProviderID),
 			Capabilities: capabilityNames(offering.Capabilities), Source: "catalog",
 			LiveMetadata: append([]byte(nil), offering.LiveMetadata...),
 		}

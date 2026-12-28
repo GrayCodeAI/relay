@@ -90,6 +90,32 @@ async function* sseEvents(body, deadline) {
   }
 }
 
+const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const optionalString = (value) => value == null || typeof value === "string";
+
+function validToolDelta(part) {
+  if (!isObject(part) || !optionalString(part.id)) return false;
+  if (part.index !== undefined && (!Number.isSafeInteger(part.index) || part.index < 0)) return false;
+  const fn = part.function;
+  return fn == null || (isObject(fn) && optionalString(fn.name) && optionalString(fn.arguments));
+}
+
+// Check the fields we consume before yielding any part of this event.
+function validStreamChunk(chunk) {
+  if (!isObject(chunk) || !optionalString(chunk.model)) return false;
+  if (chunk.usage != null && !isObject(chunk.usage)) return false;
+  if (chunk.choices == null) return true;
+  if (!Array.isArray(chunk.choices)) return false;
+  return chunk.choices.every((choice) => {
+    if (!isObject(choice) || !optionalString(choice.finish_reason)) return false;
+    const delta = choice.delta;
+    if (delta == null) return true;
+    if (!isObject(delta) || !optionalString(delta.content)) return false;
+    const tools = delta.tool_calls;
+    return tools == null || (Array.isArray(tools) && tools.every(validToolDelta));
+  });
+}
+
 function addToolDelta(calls, part) {
   const index = part.index ?? 0;
   if (!calls.has(index)) calls.set(index, { id: "", type: "function", function: { name: "", arguments: "" } });
@@ -260,7 +286,7 @@ export class Relay {
           }
           if (next.done) throw failure("the connection closed before the answer was complete");
           const { name, data } = next.value;
-          if (data === "[DONE]") {
+          if (name !== "error" && data === "[DONE]") {
             answer.toolCalls = [...calls.entries()].sort(([a], [b]) => a - b).map(([, call]) => call);
             yield { type: "done", response: answer };
             return;
@@ -275,9 +301,10 @@ export class Relay {
             const { message, ...fields } = errorFields(data);
             throw failure(message, fields);
           }
-          if (chunk?.model) answer.model = chunk.model;
-          if (chunk?.usage) answer.usage = chunk.usage;
-          for (const choice of chunk?.choices ?? []) {
+          if (!validStreamChunk(chunk)) throw failure("the gateway sent a malformed event");
+          if (chunk.model) answer.model = chunk.model;
+          if (chunk.usage) answer.usage = chunk.usage;
+          for (const choice of chunk.choices ?? []) {
             if (choice.finish_reason) answer.finishReason = choice.finish_reason;
             if (choice.delta?.content) {
               answer.content += choice.delta.content;

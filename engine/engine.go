@@ -246,6 +246,8 @@ func modelsFromCatalogEntries(compiled *catalog.CompiledCatalog, requestedProvid
 				owner = resolvedOwner
 			}
 		}
+		priceKnown := modelPriceKnown(entry.ID, entry.DisplayName, entry.InputPricePer1M, entry.OutputPricePer1M,
+			offeringForProvider(compiled, requestedProvider, canonicalID, entry.ID).Pricing.Status, requestedProvider)
 		source := defaultSource
 		if metadataMarksLive && len(entry.LiveMetadata) > 0 {
 			source = "live"
@@ -255,7 +257,7 @@ func modelsFromCatalogEntries(compiled *catalog.CompiledCatalog, requestedProvid
 			Owner: entry.Owner, ProviderID: owner, GatewayID: gatewayID,
 			ContextWindow: entry.ContextWindow, MaxOutputTokens: entry.MaxOutput,
 			InputPricePer1M: entry.InputPricePer1M, OutputPricePer1M: entry.OutputPricePer1M,
-			PriceKnown:   modelPriceKnown(entry.ID, entry.DisplayName, entry.InputPricePer1M, entry.OutputPricePer1M, entry.ContextWindow),
+			PriceKnown:   priceKnown,
 			Capabilities: capabilities, Source: source,
 			LiveMetadata: append([]byte(nil), entry.LiveMetadata...),
 		}
@@ -265,8 +267,14 @@ func modelsFromCatalogEntries(compiled *catalog.CompiledCatalog, requestedProvid
 	return out
 }
 
-func modelPriceKnown(id, displayName string, input, output float64, contextWindow int) bool {
-	if input > 0 || output > 0 {
+// modelPriceKnown reports whether a model's prices can be trusted. Zero prices
+// mean free only when the catalog or the name says so or the provider runs on
+// the user's computer. Otherwise the provider just did not list a price.
+func modelPriceKnown(id, displayName string, input, output float64, status catalog.PricingStatus, providerID string) bool {
+	if input > 0 || output > 0 || status == catalog.PricingFree {
+		return true
+	}
+	if spec, ok := registry.SpecByProviderID(providerID); ok && spec.IsLocal {
 		return true
 	}
 	text := strings.ToLower(strings.TrimSpace(id) + " " + strings.TrimSpace(displayName))
@@ -274,7 +282,7 @@ func modelPriceKnown(id, displayName string, input, output float64, contextWindo
 		strings.HasSuffix(text, "-free") || strings.Contains(text, " free") {
 		return true
 	}
-	return contextWindow > 0
+	return false
 }
 
 func offeringForProvider(compiled *catalog.CompiledCatalog, providerID, canonicalID, nativeID string) catalog.ModelOffering {

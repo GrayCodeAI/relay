@@ -13,6 +13,9 @@ type CombinedStore struct {
 	Keychain Store
 	mu       sync.RWMutex
 	cache    map[string]combinedCacheEntry
+	// A write invalidates any cache fills already in flight. Avoid holding
+	// the cache lock across potentially slow OS keychain calls.
+	generation uint64
 }
 
 // combinedCacheEntry caches a decrypted secret in memory for a short TTL
@@ -58,7 +61,8 @@ func (c *CombinedStore) Get(ctx context.Context, account string) (string, error)
 	if c.Keychain == nil {
 		return "", ErrNotFound
 	}
-	if secret, ok := c.cachedGet(account); ok {
+	secret, generation, ok := c.cachedGet(account)
+	if ok {
 		if secret == "" {
 			return "", ErrNotFound
 		}
@@ -66,11 +70,11 @@ func (c *CombinedStore) Get(ctx context.Context, account string) (string, error)
 	}
 	secret, err := c.Keychain.Get(ctx, account)
 	if err == nil {
-		c.storeCachedGet(account, secret, true)
+		c.storeCachedGet(account, secret, true, generation)
 		return secret, nil
 	}
 	if err == ErrNotFound {
-		c.storeCachedGet(account, "", false)
+		c.storeCachedGet(account, "", false, generation)
 	}
 	return secret, err
 }
@@ -86,25 +90,25 @@ func (c *CombinedStore) Delete(ctx context.Context, account string) error {
 	return err
 }
 
-func (c *CombinedStore) cachedGet(account string) (string, bool) {
+func (c *CombinedStore) cachedGet(account string) (string, uint64, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	if c.cache == nil {
-		return "", false
-	}
 	entry, ok := c.cache[c.cacheKey(account)]
 	if !ok || time.Since(entry.cachedAt) >= combinedGetCacheTTL {
-		return "", false
+		return "", c.generation, false
 	}
 	if !entry.found {
-		return "", true
+		return "", c.generation, true
 	}
-	return entry.secret, true
+	return entry.secret, c.generation, true
 }
 
-func (c *CombinedStore) storeCachedGet(account, secret string, found bool) {
+func (c *CombinedStore) storeCachedGet(account, secret string, found bool, generation uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.generation != generation {
+		return
+	}
 	if c.cache == nil {
 		c.cache = make(map[string]combinedCacheEntry)
 	}
@@ -118,9 +122,7 @@ func (c *CombinedStore) storeCachedGet(account, secret string, found bool) {
 func (c *CombinedStore) invalidateAccount(account string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.cache == nil {
-		return
-	}
+	c.generation++
 	delete(c.cache, c.cacheKey(account))
 }
 

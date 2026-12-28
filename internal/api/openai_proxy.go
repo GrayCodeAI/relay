@@ -188,7 +188,7 @@ func (s *Server) handleOpenAIChatCompletions(w http.ResponseWriter, r *http.Requ
 }
 
 // streamOpenAIResponse drives the engine and emits OpenAI-style SSE chunks,
-// terminating with the sentinel "data: [DONE]" line.
+// terminating with "data: [DONE]" only on successful completion.
 func (s *Server) streamOpenAIResponse(w http.ResponseWriter, ctx context.Context, id string, created int64, model string, start func(context.Context) (<-chan conversation.Event, error)) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -235,17 +235,18 @@ func (s *Server) streamOpenAIResponse(w http.ResponseWriter, ctx context.Context
 		}
 	}
 
-	_, finish := s.openAIUsageForNode(ctx, nodeID)
-	if errMsg != "" {
-		// Surface the error as an SSE data event so the client knows the
-		// generation failed, rather than silently replacing the finish
-		// reason with "stop". OpenAI clients expect a JSON error object.
-		errPayload, _ := json.Marshal(map[string]string{"error": errMsg})
-		_, _ = fmt.Fprintf(w, "data: %s\n\n", errPayload)
-		flusher.Flush()
-		finish = "stop"
+	if errMsg == "" && nodeID == "" {
+		errMsg = core.ErrStreamTruncated.Error()
 	}
-	finishReason := finish
+	if errMsg != "" {
+		// Match the gateway's error terminal. Clients that ignore the
+		// diagnostic must still see an incomplete stream.
+		errPayload, _ := json.Marshal(map[string]string{"error": errMsg})
+		_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", errPayload)
+		flusher.Flush()
+		return
+	}
+	_, finishReason := s.openAIUsageForNode(ctx, nodeID)
 	s.writeOpenAIChunk(w, flusher, openAIChatChunk{
 		ID:      id,
 		Object:  "chat.completion.chunk",

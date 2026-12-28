@@ -4,6 +4,18 @@
 
 See also: [DYNAMIC-MODEL-DISCOVERY.md](./DYNAMIC-MODEL-DISCOVERY.md)
 
+## Importing legacy files
+
+Hosts can call `engine.MigrateEnvFileCredentials(ctx)` to import `env` and
+`.env` from `~/.decoder` and `~/.hawk`. The count includes exact matches
+already in the keychain. Relay removes each source only after verifying
+its entries against the keychain and checking the file again.
+
+If the call fails, leave the remaining files in place. Resolve any
+conflicting values, move unrelated settings to a separate file, or unlock
+the keychain as needed. Retry the same call to finish the import. Relay
+writes `~/.decoder/.legacy-env-migrated` after all files succeed.
+
 ## Supported providers (29 — from `catalog/registry`)
 
 | Provider | ID | Credential | Picker models |

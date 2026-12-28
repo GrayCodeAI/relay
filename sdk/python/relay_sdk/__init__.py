@@ -93,6 +93,44 @@ def _error_fields(body: str) -> tuple[str, str, str]:
     return str(error), "", ""
 
 
+def _valid_tool_delta(part: Any) -> bool:
+    if not isinstance(part, dict) or not isinstance(part.get("id"), (str, type(None))):
+        return False
+    index = part.get("index", 0)
+    if type(index) is not int or not 0 <= index <= 2**53 - 1:
+        return False
+    fn = part.get("function")
+    return fn is None or (
+        isinstance(fn, dict)
+        and all(isinstance(fn.get(key), (str, type(None))) for key in ("name", "arguments"))
+    )
+
+
+def _valid_stream_chunk(chunk: Any) -> bool:
+    """Check fields we consume before yielding any part of this event."""
+    if not isinstance(chunk, dict) or not isinstance(chunk.get("model"), (str, type(None))):
+        return False
+    if chunk.get("usage") is not None and not isinstance(chunk["usage"], dict):
+        return False
+    choices = chunk.get("choices")
+    if choices is None:
+        return True
+    if not isinstance(choices, list):
+        return False
+    for choice in choices:
+        if not isinstance(choice, dict) or not isinstance(choice.get("finish_reason"), (str, type(None))):
+            return False
+        delta = choice.get("delta")
+        if delta is None:
+            continue
+        if not isinstance(delta, dict) or not isinstance(delta.get("content"), (str, type(None))):
+            return False
+        tools = delta.get("tool_calls")
+        if tools is not None and (not isinstance(tools, list) or not all(map(_valid_tool_delta, tools))):
+            return False
+    return True
+
+
 def _sse_events(resp: Any) -> Iterator[tuple[str, str]]:
     """Yields (event name, data) for every complete server-sent event."""
     name, data = "", []
@@ -271,20 +309,20 @@ class Relay:
         with self._open("POST", "/v1/chat/completions", payload) as resp:
             try:
                 for name, data in _sse_events(resp):
+                    if name == "error":
+                        raise failure(*_error_fields(data))
                     if data == "[DONE]":
                         answer.tool_calls = [calls[i] for i in sorted(calls)]
                         yield StreamEvent("done", response=answer)
                         return
-                    if name == "error":
-                        raise failure(*_error_fields(data))
                     try:
                         chunk = json.loads(data)
                     except ValueError as exc:
                         raise failure("the gateway sent a malformed event") from exc
-                    if not isinstance(chunk, dict):
-                        raise failure("the gateway sent a malformed event")
-                    if chunk.get("error"):
+                    if isinstance(chunk, dict) and chunk.get("error"):
                         raise failure(*_error_fields(data))
+                    if not _valid_stream_chunk(chunk):
+                        raise failure("the gateway sent a malformed event")
                     answer.model = chunk.get("model") or answer.model
                     answer.usage = chunk.get("usage") or answer.usage
                     for choice in chunk.get("choices") or []:
