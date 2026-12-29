@@ -1,4 +1,5 @@
-# Publish the Relay Python and TypeScript SDKs on v* tags.
+# Publish the Relay Python and TypeScript SDKs on sdk-v* tags. They have their
+# own version, separate from the Relay module (v* tags).
 #
 # Preconditions (one-time, external):
 #   - PyPI project "graycode-relay" created with a Trusted Publisher for
@@ -12,7 +13,7 @@ name: publish-sdks
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["sdk-v*"]
 
 permissions:
   contents: read
@@ -34,10 +35,10 @@ jobs:
         run: |
           python3 - "$GITHUB_REF_NAME" <<'PY'
           import re, sys
-          tag = sys.argv[1]
+          tag = sys.argv[1].removeprefix("sdk-v")
           text = open("sdk/python/pyproject.toml").read()
           m = re.search(r'^version\s*=\s*"([^"]+)"', text, re.M)
-          if not m or m.group(1) != tag[1:]:
+          if not m or m.group(1) != tag:
               sys.exit(f"sdk/python version {m.group(1) if m else None} != tag {tag}")
           PY
       - name: Build wheel and sdist
@@ -66,7 +67,7 @@ jobs:
           registry-url: "https://registry.npmjs.org"
       - name: Verify SDK version matches tag
         run: |
-          test "$(node -p "require('./sdk/typescript/package.json').version")" = "${GITHUB_REF_NAME#v}"
+          test "$(node -p "require('./sdk/typescript/package.json').version")" = "${GITHUB_REF_NAME#sdk-v}"
       - name: Dry-run pack
         working-directory: sdk/typescript
         run: npm pack --dry-run

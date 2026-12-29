@@ -7,6 +7,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ## [Unreleased]
 
+### Changed
+
+- The Python and TypeScript clients have their own version, starting at 0.0.1, and are published by `sdk-v*` tags. Their publishing workflow no longer points to missing action versions.
+
 ## [1.3.0] — 2026-12-29
 
 ### Added
