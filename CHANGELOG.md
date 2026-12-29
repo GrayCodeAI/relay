@@ -7,7 +7,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ## [Unreleased]
 
-Relay continues as [`github.com/GrayCodeAI/relay-go`](https://github.com/GrayCodeAI/relay-go), starting at version 0.0.1 with the same code as 1.3.0. No more versions will be released from this repository.
+## [0.0.3] — 2026-12-29
+
+Version numbering restarts here, because 0.0.1 and 0.0.2 were already published. The code is the same as 1.3.0.
+
+### Changed
+
+- All 1.x versions are retracted, so `go get github.com/GrayCodeAI/relay@latest` selects the 0.0.x line. Builds that already use a 1.x version keep working.
+- `github.com/GrayCodeAI/relay-go` v0.0.1 was a short-lived copy of this module. Use `github.com/GrayCodeAI/relay` instead.
+- The Python and TypeScript clients have their own version, starting at 0.0.1, and are published by `sdk-v*` tags. Their publishing workflow no longer points to missing action versions.
 
 ## [1.3.0] — 2026-12-29
 
