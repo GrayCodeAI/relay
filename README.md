@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> Relay has moved to [GrayCodeAI/relay-go](https://github.com/GrayCodeAI/relay-go). Use `github.com/GrayCodeAI/relay-go`; this repository gets no more releases.
+
 <p align="center">
   <img src="assets/logo.svg" alt="relay" width="480"/>
 </p>
@@ -79,7 +82,7 @@ symbols are frozen as part of the contract; see
 ## Quick Start
 
 ```bash
-go get github.com/GrayCodeAI/relay@v0.0.3
+go get github.com/GrayCodeAI/relay-go@v0.0.1
 ```
 
 Requires Go 1.27.2+ and a configured provider credential. Direct dependencies:
