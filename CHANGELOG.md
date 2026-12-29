@@ -7,6 +7,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [0.0.3] — 2026-12-29
+
+Version numbering restarts here. The code is the same as 1.3.0, and every 1.x version is retracted.
+
 ## [1.3.1] — 2026-12-29
 
 The last 1.x release. Version numbering restarts at 0.0.3, because 0.0.1 and 0.0.2 were already published. The code is the same as 1.3.0.
