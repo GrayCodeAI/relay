@@ -1,4 +1,3 @@
-// Deprecated: use github.com/GrayCodeAI/relay-go instead.
 module github.com/GrayCodeAI/relay
 
 go 1.27.2
