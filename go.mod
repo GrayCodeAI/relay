@@ -1,13 +1,10 @@
+// Deprecated: use github.com/GrayCodeAI/relay-go instead.
 module github.com/GrayCodeAI/relay
 
 go 1.27.2
 
-retract (
-	// Version numbering restarted at v0.0.3; use v0.0.3 or a later v0 release.
-	[v1.0.0, v1.3.1]
-	// Historical tag from before the numbering restart; use v0.0.3 or later.
-	v0.0.1
-)
+// v0.0.1 is a historical pre-1.0 tag; use v0.0.2 or a later release.
+retract v0.0.1
 
 require (
 	github.com/google/uuid v1.6.0
