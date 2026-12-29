@@ -7,6 +7,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [1.3.0] — 2026-12-29
+
+### Added
+
+- `relay serve` and the `httpapi` package: an OpenAI-compatible HTTP gateway with chat completions (blocking and streaming), embeddings, model listing and health endpoints. It listens on `127.0.0.1:8787` by default and refuses a non-loopback address without an API key unless `-allow-unauthenticated` is given.
+- Python (`graycode-relay`) and TypeScript (`@graycodeai/relay`) clients for the gateway.
+- `Engine.Embed` for embeddings through the engine facade.
+
 ### Fixed
 
 - A conversation that disconnects before completion now ends with an error. If a continuation fails, the error includes the last saved reply ID. The internal OpenAI-compatible endpoint no longer sends a success marker after an error.
