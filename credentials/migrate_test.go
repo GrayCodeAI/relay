@@ -2,8 +2,10 @@ package credentials
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -45,19 +47,19 @@ func TestReadEnvFile(t *testing.T) {
 			want:    map[string]string{"ANTHROPIC_API_KEY": "sk-ant", "OPENAI_API_KEY": "sk-oai"},
 		},
 		{
-			name:    "skip_no_equals",
+			name:    "reject_no_equals",
 			content: "INVALID_LINE\nANTHROPIC_API_KEY=sk-ant\n",
-			want:    map[string]string{"ANTHROPIC_API_KEY": "sk-ant"},
+			wantErr: true,
 		},
 		{
-			name:    "skip_empty_value",
+			name:    "reject_empty_value",
 			content: "EMPTY_KEY=\nANTHROPIC_API_KEY=sk-ant\n",
-			want:    map[string]string{"ANTHROPIC_API_KEY": "sk-ant"},
+			wantErr: true,
 		},
 		{
-			name:    "skip_empty_key",
+			name:    "reject_empty_key",
 			content: "=orphan_value\nANTHROPIC_API_KEY=sk-ant\n",
-			want:    map[string]string{"ANTHROPIC_API_KEY": "sk-ant"},
+			wantErr: true,
 		},
 		{
 			name:    "value_with_equals_sign",
@@ -110,7 +112,7 @@ func TestReadEnvFile(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			got, err := readEnvFile(path)
+			got, _, err := readEnvFile(path)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatal("expected error, got nil")
@@ -133,7 +135,7 @@ func TestReadEnvFile(t *testing.T) {
 }
 
 func TestReadEnvFile_FileNotFound(t *testing.T) {
-	_, err := readEnvFile("/nonexistent/path/env")
+	_, _, err := readEnvFile("/nonexistent/path/env")
 	if !os.IsNotExist(err) {
 		t.Fatalf("expected os.IsNotExist, got: %v", err)
 	}
@@ -202,7 +204,7 @@ func TestMigrateEnvFileCredentials_NilContext(t *testing.T) {
 	}
 }
 
-func TestMigrateEnvFileCredentialsAt_KeychainSkipsExisting(t *testing.T) {
+func TestMigrateEnvFileCredentialsAt_PreservesConflictingValues(t *testing.T) {
 	// Use mocked keyring via the global default store.
 	ms := &MapStore{}
 	cs := &CombinedStore{Keychain: ms}
@@ -220,20 +222,181 @@ func TestMigrateEnvFileCredentialsAt_KeychainSkipsExisting(t *testing.T) {
 	}
 
 	n, err := migrateEnvFileAt(ctx, path)
-	if err != nil {
-		t.Fatalf("error: %v", err)
-	}
-	if n != 1 {
-		t.Fatalf("expected 1 (skipped but counted), got %d", n)
+	if err == nil || n != 0 {
+		t.Fatalf("conflict reported as success, n=%d err=%v", n, err)
 	}
 	// The existing value should be preserved.
 	got, _ := ms.Get(ctx, AccountForEnv("ANTHROPIC_API_KEY"))
 	if got != "sk-already-there" {
 		t.Errorf("existing key should be preserved: got %q", got)
 	}
-	// File should be removed.
+	if b, err := os.ReadFile(path); err != nil || string(b) != "ANTHROPIC_API_KEY=sk-from-file\n" {
+		t.Fatal("conflicting input was lost")
+	}
+}
+
+type migrationStore struct {
+	MapStore
+	failRead, failWrite, dropWrite bool
+	writes                         int
+	onWrite                        func()
+}
+
+func (s *migrationStore) Get(ctx context.Context, account string) (string, error) {
+	if s.failRead {
+		return "", errors.New("backend returned sensitive test data")
+	}
+	return s.MapStore.Get(ctx, account)
+}
+
+func (s *migrationStore) Set(ctx context.Context, account, value string) error {
+	s.writes++
+	if s.onWrite != nil {
+		s.onWrite()
+	}
+	if s.failWrite && account == AccountForEnv("OPENAI_API_KEY") {
+		return errors.New("backend returned " + value)
+	}
+	if s.dropWrite {
+		return nil
+	}
+	return s.MapStore.Set(ctx, account, value)
+}
+
+func migrationFixture(t *testing.T, content string) (string, *migrationStore) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	store := &migrationStore{}
+	SetDefaultStore(&CombinedStore{Keychain: store})
+	t.Cleanup(func() { SetDefaultStore(nil) })
+	path := filepath.Join(dir, ".decoder", "env")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path, store
+}
+
+func assertMigrationPending(t *testing.T, path, want string) {
+	t.Helper()
+	if got, err := os.ReadFile(path); err != nil || string(got) != want {
+		t.Fatal("source file was removed or changed")
+	}
+	marker := filepath.Join(filepath.Dir(path), ".legacy-env-migrated")
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("incomplete migration recorded as done")
+	}
+}
+
+func TestMigrateEnvFileCredentials_VerifiesBeforeRemovalAndResumes(t *testing.T) {
+	const content = "ANTHROPIC_API_KEY=first\nOPENAI_API_KEY=sensitive test data\n"
+	path, backend := migrationFixture(t, content)
+	ctx := t.Context()
+	// A cached miss must not survive a successful import.
+	_, _ = DefaultStore().Get(ctx, AccountForEnv("ANTHROPIC_API_KEY"))
+	backend.failWrite = true
+	n, err := MigrateEnvFileCredentials(ctx)
+	if n != 1 || err == nil || strings.Contains(err.Error(), "sensitive test data") {
+		t.Fatalf("expected one verified key and a redacted error, n=%d err=%v", n, err)
+	}
+	assertMigrationPending(t, path, content)
+	backend.failWrite = false
+	if n, err = MigrateEnvFileCredentials(ctx); err != nil || n != 2 || backend.writes != 3 {
+		t.Fatalf("retry failed or rewrote a matching entry, n=%d writes=%d err=%v", n, backend.writes, err)
+	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatal("env file should be removed after migration")
+		t.Fatal("verified input was not removed")
+	}
+	if v, err := DefaultStore().Get(ctx, AccountForEnv("ANTHROPIC_API_KEY")); err != nil || v != "first" {
+		t.Fatal("migrated entry unavailable")
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(path), ".legacy-env-migrated")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMigrateEnvFileCredentials_UnsafeToRemove(t *testing.T) {
+	const content = "OPENAI_API_KEY=value\n"
+	for _, tt := range []struct{ name, input string }{
+		{"unknown", content + "LOCAL_SETTING=custom\n"},
+		{"duplicate", content + "OPENAI_API_KEY=other\n"},
+		{"unparsed", content + "unexpected line\n"},
+		{"unclosed quote", "OPENAI_API_KEY=\"incomplete\n"},
+		{"empty", "OPENAI_API_KEY=\n"},
+		{"read failure", content},
+		{"unverified write", content},
+		{"changed input", content},
+		{"cancelled", content},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path, backend := migrationFixture(t, tt.input)
+			want := tt.input
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			switch tt.name {
+			case "read failure":
+				backend.failRead = true
+			case "unverified write":
+				backend.dropWrite = true
+			case "changed input":
+				want += "new data\n"
+				backend.onWrite = func() {
+					if err := os.WriteFile(path, []byte(want), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case "cancelled":
+				cancel()
+			}
+			_, err := MigrateEnvFileCredentials(ctx)
+			if err == nil || strings.Contains(err.Error(), "sensitive test data") {
+				t.Fatal("missing or unsafe migration error")
+			}
+			if tt.name != "unverified write" && tt.name != "changed input" && backend.writes != 0 {
+				t.Fatal("unexpected write")
+			}
+			assertMigrationPending(t, path, want)
+		})
+	}
+}
+
+func TestMigrateEnvFileCredentials_ConcurrentCallers(t *testing.T) {
+	_, backend := migrationFixture(t, "OPENAI_API_KEY=value\n")
+	type result struct {
+		n   int
+		err error
+	}
+	results := make(chan result, 8)
+	for range cap(results) {
+		go func() {
+			n, err := MigrateEnvFileCredentials(t.Context())
+			results <- result{n, err}
+		}()
+	}
+	total := 0
+	for range cap(results) {
+		r := <-results
+		if r.err != nil {
+			t.Errorf("migration: %v", r.err)
+		}
+		total += r.n
+	}
+	if total != 1 || backend.writes != 1 {
+		t.Errorf("got total=%d writes=%d", total, backend.writes)
+	}
+}
+
+func TestMigrateEnvFileCredentials_InvalidMarker(t *testing.T) {
+	path, backend := migrationFixture(t, "OPENAI_API_KEY=value\n")
+	if err := os.Mkdir(filepath.Join(filepath.Dir(path), ".legacy-env-migrated"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := MigrateEnvFileCredentials(t.Context()); n != 0 || err == nil || backend.writes != 0 {
+		t.Fatal("invalid marker silently accepted")
 	}
 }
 

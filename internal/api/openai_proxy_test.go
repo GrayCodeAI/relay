@@ -5,8 +5,12 @@ import (
 	"bufio"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/GrayCodeAI/relay/provider/core"
+	"github.com/GrayCodeAI/relay/storage"
 )
 
 func TestOpenAIChatCompletionsNonStream(t *testing.T) {
@@ -203,5 +207,43 @@ func TestOpenAIFinishReason(t *testing.T) {
 		if got := openAIFinishReason(tt.in); got != tt.want {
 			t.Errorf("openAIFinishReason(%q) = %q, want %q", tt.in, got, tt.want)
 		}
+	}
+}
+
+func TestOpenAIStreamTerminalMatchesProvider(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		provider  core.Provider
+		wantError bool
+	}{
+		{"completed", &streamingProvider{}, false},
+		{"interrupted", &errorStreamProvider{}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, err := storage.Open(":memory:")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = store.Close() }()
+			server := NewServer(Config{Store: store, Provider: tc.provider})
+			defer func() { _ = server.Shutdown() }()
+			const body = `{"stream":true,"model":"demo","messages":[{"role":"user","content":"hi"}]}`
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+			rec := httptest.NewRecorder()
+			server.ServeHTTP(rec, req)
+			data := rec.Body.String()
+			if rec.Code != http.StatusOK {
+				t.Fatalf("stream status %d: %s", rec.Code, data)
+			}
+			if tc.wantError {
+				if !strings.Contains(data, "partial") || !strings.Contains(data, "event: error") || !strings.Contains(data, "rate limit exceeded") ||
+					strings.Contains(data, `"finish_reason":"stop"`) || strings.Contains(data, "[DONE]") {
+					t.Fatalf("failure must end in a single error: %s", data)
+				}
+			} else if strings.Contains(data, "event: error") || !strings.Contains(data, `"finish_reason":"stop"`) || strings.Count(data, "data: [DONE]") != 1 {
+				t.Fatalf("missing clean completion: %s", data)
+			}
+		})
 	}
 }

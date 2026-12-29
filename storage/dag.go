@@ -44,10 +44,14 @@ func NewDAGFromStore(store Store, sessionID string) *DAG {
 
 // Append adds a new node as a child of the given parent and advances the head.
 func (d *DAG) Append(ctx context.Context, parentID string, role string, content string) (*DAGNode, error) {
+	seq := d.seq + 1
 	if parentID != "" {
-		if _, err := d.store.GetNode(ctx, parentID); err != nil {
-			return nil, fmt.Errorf("parent node %q not found", parentID)
+		parent, err := d.store.GetNode(ctx, parentID)
+		if err != nil {
+			return nil, fmt.Errorf("get parent node %q: %w", parentID, err)
 		}
+		// The local counter starts over when the store is reopened.
+		seq = max(seq, parent.Sequence+1)
 	}
 
 	node := &DAGNode{
@@ -59,10 +63,10 @@ func (d *DAG) Append(ctx context.Context, parentID string, role string, content 
 		Metadata:  make(map[string]string),
 	}
 
-	d.seq++
-	if err := d.store.CreateNode(ctx, dagNodeToStorage(node, d.sessionID, d.seq)); err != nil {
+	if err := d.store.CreateNode(ctx, dagNodeToStorage(node, d.sessionID, seq)); err != nil {
 		return nil, fmt.Errorf("insert node: %w", err)
 	}
+	d.seq = seq
 	d.headID = node.ID
 	return node, nil
 }
@@ -84,10 +88,11 @@ func (d *DAG) Fork(ctx context.Context, nodeID string) (*DAGNode, error) {
 		Metadata:  map[string]string{"forked_from": nodeID},
 	}
 
-	d.seq++
-	if err := d.store.CreateNode(ctx, dagNodeToStorage(fork, d.sessionID, d.seq)); err != nil {
+	seq := max(d.seq, src.Sequence) + 1
+	if err := d.store.CreateNode(ctx, dagNodeToStorage(fork, d.sessionID, seq)); err != nil {
 		return nil, fmt.Errorf("insert fork node: %w", err)
 	}
+	d.seq = seq
 	d.headID = fork.ID
 	return fork, nil
 }
@@ -161,23 +166,24 @@ func (d *DAG) Prune(ctx context.Context, nodeID string) error {
 	if err != nil {
 		return fmt.Errorf("node %q not found", nodeID)
 	}
-	if d.headID != "" {
+	nextHead := d.headID
+	if nextHead != "" {
 		subtree, err := d.store.GetSubtree(ctx, nodeID)
 		if err != nil {
 			return fmt.Errorf("get subtree: %w", err)
 		}
 		for _, n := range subtree {
 			if n.ID == d.headID {
-				if sn.ParentID != "" {
-					d.headID = sn.ParentID
-				} else {
-					d.headID = ""
-				}
+				nextHead = sn.ParentID
 				break
 			}
 		}
 	}
-	return d.store.DeleteNode(ctx, nodeID)
+	if err := d.store.DeleteNode(ctx, nodeID); err != nil {
+		return err
+	}
+	d.headID = nextHead
+	return nil
 }
 
 // Close closes the underlying store.

@@ -5,7 +5,7 @@ info:
     The OpenAI-compatible HTTP API of `relay serve` and of any host embedding
     `relay/httpapi`. The separate conversation API in `internal/api` is
     described by openapi.yaml.
-  version: "1.2.0"
+  version: "1.3.0"
   license:
     name: MIT
     url: https://github.com/GrayCodeAI/relay/blob/main/LICENSE

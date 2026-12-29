@@ -1,6 +1,7 @@
 package conversation
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -47,6 +48,7 @@ const (
 	EventDone      = "done"
 	EventNodeSaved = "node_saved"
 	EventError     = "error"
+	EventWarning   = "warning" // Content holds a non-terminal provider diagnostic.
 )
 
 func (e *Engine) Prompt(ctx context.Context, message string, opts PromptOpts) (<-chan Event, error) {
@@ -67,6 +69,7 @@ func (e *Engine) Prompt(ctx context.Context, message string, opts PromptOpts) (<
 		Content:      message,
 		Status:       "completed",
 		Title:        generateTitle(message),
+		Model:        opts.Model,
 		SystemPrompt: opts.SystemPrompt,
 		CreatedAt:    time.Now(),
 	}
@@ -201,6 +204,21 @@ func (e *Engine) DeleteNode(ctx context.Context, id string) error {
 
 const defaultGroupBudgetMultiplier = 4
 
+// Providers supplied by a host can return raw streams. Apply the same
+// cancellation, truncation and single-terminal rules as built-in providers.
+func (e *Engine) openStream(ctx context.Context, messages []core.RelayMessage, opts core.ChatOptions) (*core.StreamResult, error) {
+	sr, err := e.provider.StreamChat(ctx, messages, opts)
+	if err != nil {
+		sr.Close()
+		return nil, err
+	}
+	if sr == nil || sr.Events == nil {
+		sr.Close()
+		return nil, fmt.Errorf("provider returned no event stream")
+	}
+	return core.CoordinateStreamResult(ctx, sr), nil
+}
+
 func (e *Engine) streamAndSave(ctx context.Context, parentNode *storage.Node, messages []core.RelayMessage, opts PromptOpts) (<-chan Event, error) {
 	if e.provider == nil {
 		return nil, fmt.Errorf("conversation: engine has no provider")
@@ -227,7 +245,7 @@ func (e *Engine) streamAndSave(ctx context.Context, parentNode *storage.Node, me
 		Tools:       opts.Tools,
 	}
 
-	sr, err := e.provider.StreamChat(ctx, messages, chatOpts)
+	sr, err := e.openStream(ctx, messages, chatOpts)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
@@ -248,66 +266,76 @@ func (e *Engine) streamAndSave(ctx context.Context, parentNode *storage.Node, me
 			cumulativeOut   int
 			currentParent   = parentNode
 			currentSR       = sr
-			currentStream   = sr.Events
+			lastSavedID     string
 		)
+		defer func() { currentSR.Close() }()
 
-		// Ensure the last StreamResult is always closed on exit. The
-		// closure captures currentSR by reference, so it closes whatever
-		// stream is active when the goroutine returns — including the
-		// initial stream on early exits and the final continuation stream
-		// on normal completion. Previous streams are closed explicitly
-		// during the continuation loop (currentSR.Close() before reassign).
-		defer func() {
-			if currentSR != nil {
-				currentSR.Close()
+		emit := func(event Event) bool {
+			select {
+			case events <- event:
+				return true
+			case <-ctx.Done():
+				return false
 			}
-		}()
+		}
+		fail := func(message string) {
+			span.SetStatus(codes.Error, "conversation stream failed")
+			// Report cancellation to callers still draining the channel,
+			// without waiting on an abandoned, full output buffer.
+			event := Event{Type: EventError, Error: message, NodeID: lastSavedID}
+			select {
+			case events <- event:
+			default:
+				emit(event)
+			}
+		}
 
 		for {
 			var fullTextBuilder strings.Builder
 			var usage *core.RelayUsage
 			var stopReason string
+			var finished bool
 			start := time.Now()
 
-			for evt := range currentStream {
+			for evt := range currentSR.Events {
+				if evt.Usage != nil {
+					usage = core.MergeUsage(usage, evt.Usage)
+				}
 				switch evt.Type {
 				case "content":
 					fullTextBuilder.WriteString(evt.Content)
-					select {
-					case events <- Event{Type: EventDelta, Content: evt.Content}:
-					case <-ctx.Done():
+					if !emit(Event{Type: EventDelta, Content: evt.Content}) {
 						return
 					}
 				case "done":
+					finished = true
 					stopReason = evt.StopReason
-					usage = evt.Usage
-				case "error":
-					select {
-					case events <- Event{Type: EventError, Error: evt.Error}:
-					case <-ctx.Done():
+				case "error", "warning", "cancelled", "canceled":
+					if evt.Type == "warning" || (evt.Type == "error" && evt.Warning != "") {
+						if !emit(Event{Type: EventWarning, Content: cmp.Or(evt.Warning, evt.Content, evt.Error)}) {
+							return
+						}
+						continue
 					}
+					fail(cmp.Or(evt.Error, "provider stream "+evt.Type))
 					return
 				}
 			}
-
-			fullText := fullTextBuilder.String()
-
-			if fullText == "" && stopReason == "" {
-				if accumulatedText != "" {
-					select {
-					case events <- Event{Type: EventNodeSaved, NodeID: currentParent.ID}:
-					case <-ctx.Done():
-					}
-				}
+			if !finished {
+				fail(core.ErrStreamTruncated.Error())
 				return
 			}
 
+			fullText := fullTextBuilder.String()
 			accumulatedText += fullText
-			if usage != nil {
+			// An unmetered max_tokens response still consumes one request's
+			// allowance. Keep the estimate out of persisted usage.
+			if usage != nil && usage.CompletionTokens > 0 {
 				cumulativeOut += usage.CompletionTokens
+			} else {
+				cumulativeOut += maxTokens
 			}
-
-			shouldContinue := stopReason == "max_tokens" && cumulativeOut < groupBudget
+			shouldContinue := stopReason == "max_tokens" && fullText != "" && cumulativeOut < groupBudget
 			if shouldContinue && groupID == "" {
 				groupID = uuid.New().String()
 			}
@@ -330,25 +358,21 @@ func (e *Engine) streamAndSave(ctx context.Context, parentNode *storage.Node, me
 			if usage != nil {
 				assistantNode.TokensIn = usage.PromptTokens
 				assistantNode.TokensOut = usage.CompletionTokens
+				assistantNode.TokensReasoning = usage.ThinkingTokens
 				assistantNode.TokensCacheRead = usage.CacheReadTokens
 				assistantNode.TokensCacheCreation = usage.CacheCreationTokens
 			}
 			if err := e.store.CreateNode(ctx, assistantNode); err != nil {
-				select {
-				case events <- Event{Type: EventError, Error: err.Error()}:
-				case <-ctx.Done():
-				}
+				fail(err.Error())
 				return
 			}
 			if toolUseIDs := extractToolUseIDsFromContent(assistantNode.Content); len(toolUseIDs) > 0 {
 				_ = e.store.IndexToolIDs(ctx, assistantNode.ID, toolUseIDs, "use")
 			}
 
+			lastSavedID = assistantNode.ID
 			if !shouldContinue {
-				select {
-				case events <- Event{Type: EventDone, NodeID: assistantNode.ID}:
-				case <-ctx.Done():
-				}
+				emit(Event{Type: EventDone, NodeID: lastSavedID})
 				return
 			}
 
@@ -358,28 +382,13 @@ func (e *Engine) streamAndSave(ctx context.Context, parentNode *storage.Node, me
 			copy(contMessages, messages)
 			contMessages = append(contMessages, core.RelayMessage{Role: "assistant", Content: accumulatedText})
 
-			contSR, contErr := e.provider.StreamChat(ctx, contMessages, chatOpts)
+			currentSR.Close()
+			contSR, contErr := e.openStream(ctx, contMessages, chatOpts)
 			if contErr != nil {
-				// Surface the continuation failure explicitly. The prior
-				// assistant node is already persisted as "completed" with the
-				// truncated text; emit an error event tagged to that node so
-				// callers can distinguish a truncated/continuation-failed
-				// response from a clean completion. The done event still
-				// follows so the stream terminates normally.
-				select {
-				case events <- Event{Type: EventError, Error: contErr.Error(), NodeID: assistantNode.ID}:
-				case <-ctx.Done():
-				}
-				select {
-				case events <- Event{Type: EventDone, NodeID: assistantNode.ID}:
-				case <-ctx.Done():
-				}
+				fail(contErr.Error())
 				return
 			}
-			// Close the previous stream before switching to the continuation.
-			currentSR.Close()
 			currentSR = contSR
-			currentStream = contSR.Events
 		}
 	}()
 
@@ -387,17 +396,21 @@ func (e *Engine) streamAndSave(ctx context.Context, parentNode *storage.Node, me
 }
 
 func buildMessages(nodes []*storage.Node) []core.RelayMessage {
-	seen := map[string]bool{}
+	// Ancestors arrive root first. Each assistant continuation stores the
+	// entire answer so far, so only the last one belongs in this branch.
+	last := make(map[string]int)
+	for i, n := range nodes {
+		if n.NodeType == storage.NodeTypeAssistant && n.OutputGroupID != "" {
+			last[n.OutputGroupID] = i
+		}
+	}
 	var raw []struct {
 		role string
 		node *storage.Node
 	}
-	for _, n := range nodes {
-		if n.OutputGroupID != "" {
-			if seen[n.OutputGroupID] {
-				continue
-			}
-			seen[n.OutputGroupID] = true
+	for i, n := range nodes {
+		if n.NodeType == storage.NodeTypeAssistant && n.OutputGroupID != "" && last[n.OutputGroupID] != i {
+			continue
 		}
 		var role string
 		switch n.NodeType {

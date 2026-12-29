@@ -104,6 +104,84 @@
     }
   },
   {
+    "name": "non-object event",
+    "body": "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: null\n\ndata: [DONE]\n\n",
+    "text": "ok",
+    "error": {
+      "kind": "stream",
+      "message": "malformed",
+      "code": ""
+    }
+  },
+  {
+    "name": "invalid choices",
+    "body": "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: {\"choices\":\"bad\"}\n\ndata: [DONE]\n\n",
+    "text": "ok",
+    "error": {
+      "kind": "stream",
+      "message": "malformed",
+      "code": ""
+    }
+  },
+  {
+    "name": "null choice",
+    "body": "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: {\"choices\":[null]}\n\ndata: [DONE]\n\n",
+    "text": "ok",
+    "error": {
+      "kind": "stream",
+      "message": "malformed",
+      "code": ""
+    }
+  },
+  {
+    "name": "invalid text delta",
+    "body": "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":42}}]}\n\ndata: [DONE]\n\n",
+    "text": "ok",
+    "error": {
+      "kind": "stream",
+      "message": "malformed",
+      "code": ""
+    }
+  },
+  {
+    "name": "invalid tool index",
+    "body": "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":\"bad\"}]}}]}\n\ndata: [DONE]\n\n",
+    "text": "ok",
+    "error": {
+      "kind": "stream",
+      "message": "malformed",
+      "code": ""
+    }
+  },
+  {
+    "name": "invalid tool arguments",
+    "body": "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":{}}}]}}]}\n\ndata: [DONE]\n\n",
+    "text": "ok",
+    "error": {
+      "kind": "stream",
+      "message": "malformed",
+      "code": ""
+    }
+  },
+  {
+    "name": "explicit error takes priority over a done marker",
+    "body": "event: error\ndata: [DONE]\n\n",
+    "text": "",
+    "error": {
+      "kind": "stream",
+      "message": "[DONE]",
+      "code": ""
+    }
+  },
+  {
+    "name": "nullable fields and extension metadata",
+    "body": "data: {\"choices\":[{\"delta\":{\"content\":null,\"tool_calls\":null},\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"other_field\":42}\n\ndata: [DONE]\n\n",
+    "text": "",
+    "finish": "",
+    "model": "m",
+    "usage": {}
+  },
+  {
     "name": "premature end",
     "body": "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"},\"finish_reason\":null}]}\n\n",
     "text": "a",

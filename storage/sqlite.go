@@ -151,13 +151,22 @@ func (s *SQLiteStore) GetNodeChildren(ctx context.Context, id string) ([]*Node, 
 	return s.scanNodes(rows)
 }
 
+// Older writers could restart sequence numbers when reopening the store.
+// Follow parent links for ordering, including for already persisted histories.
+const traversalColumns = `n.id, n.parent_id, n.root_id, n.sequence, n.node_type, n.content,
+	n.provider, n.model, n.tokens_in, n.tokens_out, n.tokens_cache_read, n.tokens_cache_creation,
+	n.tokens_reasoning, n.latency_ms, n.stop_reason, n.output_group_id, n.status, n.title,
+	n.system_prompt, n.metadata, n.created_at`
+
 func (s *SQLiteStore) GetSubtree(ctx context.Context, id string) ([]*Node, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		WITH RECURSIVE tree AS (
-			SELECT id, parent_id, root_id, sequence, node_type, content, provider, model, tokens_in, tokens_out, tokens_cache_read, tokens_cache_creation, tokens_reasoning, latency_ms, stop_reason, output_group_id, status, title, system_prompt, metadata, created_at FROM nodes WHERE id = ?
+		WITH RECURSIVE tree(id, depth) AS (
+			SELECT id, 0 FROM nodes WHERE id = ?
 			UNION ALL
-			SELECT n.id, n.parent_id, n.root_id, n.sequence, n.node_type, n.content, n.provider, n.model, n.tokens_in, n.tokens_out, n.tokens_cache_read, n.tokens_cache_creation, n.tokens_reasoning, n.latency_ms, n.stop_reason, n.output_group_id, n.status, n.title, n.system_prompt, n.metadata, n.created_at FROM nodes n JOIN tree t ON n.parent_id = t.id
-		) SELECT * FROM tree ORDER BY sequence`, id)
+			SELECT n.id, t.depth + 1 FROM nodes n JOIN tree t ON n.parent_id = t.id
+		)
+		SELECT `+traversalColumns+` FROM tree t JOIN nodes n ON n.id = t.id
+		ORDER BY t.depth, n.sequence, n.created_at, n.id`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -167,11 +176,13 @@ func (s *SQLiteStore) GetSubtree(ctx context.Context, id string) ([]*Node, error
 
 func (s *SQLiteStore) GetAncestors(ctx context.Context, id string) ([]*Node, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		WITH RECURSIVE ancestors AS (
-			SELECT id, parent_id, root_id, sequence, node_type, content, provider, model, tokens_in, tokens_out, tokens_cache_read, tokens_cache_creation, tokens_reasoning, latency_ms, stop_reason, output_group_id, status, title, system_prompt, metadata, created_at FROM nodes WHERE id = ?
+		WITH RECURSIVE ancestors(id, parent_id, depth) AS (
+			SELECT id, parent_id, 0 FROM nodes WHERE id = ?
 			UNION ALL
-			SELECT n.id, n.parent_id, n.root_id, n.sequence, n.node_type, n.content, n.provider, n.model, n.tokens_in, n.tokens_out, n.tokens_cache_read, n.tokens_cache_creation, n.tokens_reasoning, n.latency_ms, n.stop_reason, n.output_group_id, n.status, n.title, n.system_prompt, n.metadata, n.created_at FROM nodes n JOIN ancestors a ON n.id = a.parent_id
-		) SELECT * FROM ancestors ORDER BY sequence`, id)
+			SELECT n.id, n.parent_id, a.depth + 1 FROM nodes n JOIN ancestors a ON n.id = a.parent_id
+		)
+		SELECT `+traversalColumns+` FROM ancestors a JOIN nodes n ON n.id = a.id
+		ORDER BY a.depth DESC`, id)
 	if err != nil {
 		return nil, err
 	}

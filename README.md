@@ -79,7 +79,7 @@ symbols are frozen as part of the contract; see
 ## Quick Start
 
 ```bash
-go get github.com/GrayCodeAI/relay@v1.2.0
+go get github.com/GrayCodeAI/relay@v1.3.0
 ```
 
 Requires Go 1.27.2+ and a configured provider credential. Direct dependencies:
