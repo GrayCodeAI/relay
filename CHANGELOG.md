@@ -7,8 +7,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) · Versioning: 
 
 ## [Unreleased]
 
+## [1.3.1] — 2026-12-29
+
+The last 1.x release. Version numbering restarts at 0.0.3, because 0.0.1 and 0.0.2 were already published. The code is the same as 1.3.0.
+
 ### Changed
 
+- All 1.x versions are retracted, so `go get github.com/GrayCodeAI/relay@latest` selects the 0.0.x line. Builds that already use a 1.x version keep working. To move, run `go get github.com/GrayCodeAI/relay@v0.0.3`.
 - The Python and TypeScript clients have their own version, starting at 0.0.1, and are published by `sdk-v*` tags. Their publishing workflow no longer points to missing action versions.
 
 ## [1.3.0] — 2026-12-29
